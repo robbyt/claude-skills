@@ -44,14 +44,14 @@ mcp__plugin_codex_cli__codex-reply({
 
 ## Models
 
-Authoritative list (snapshot below may go stale): https://developers.openai.com/codex/models — and what your local Codex advertises. Bare names (`gpt-6`, `gpt-6.2`) are **not** in the CLI list; use explicit slugs. GPT-6.2 has no Luna tier, so `gpt-6-luna` stays the small model. Pin effort alongside the model — see `patterns.md` → Reasoning effort.
+Authoritative list (snapshot below may go stale): https://developers.openai.com/codex/models — and what your local Codex advertises. Bare names (`gpt-6`, `gpt-6.2`, `gpt-6.3`) are **not** in the CLI list; use explicit slugs. GPT-6.3 ships only Astra and GPT-6.2 has no Luna, so `gpt-6.2-sol` stays the default and `gpt-6-luna` the small model. Never pass the `persistent` or `ultra` effort (see `patterns.md`). Pin effort alongside the model — see `patterns.md` → Reasoning effort.
 
 | Model | Notes | Pinned effort |
 |-------|-------|---------------|
 | `gpt-6.2-sol` | OpenAI's default for most coding and multi-step work — default for deep tasks | `medium` |
 | `gpt-6-luna` | Small, fast tier for focused, repeatable tasks | `low` |
-| `gpt-6.2-astra` | Frontier tier; escalate to it for repeated refinement (round 3+, see `patterns.md`) | `medium` |
-| `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra` | Previous generation | `medium` |
+| `gpt-6.3-astra` | Frontier tier; escalate to it for repeated refinement (round 3+, see `patterns.md`) | `medium` |
+| `gpt-6.2-astra`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra` | Previous generation | `medium` |
 | `gpt-6-sol`, `gpt-5.6-*`, `gpt-5.5` | Legacy | — |
 
 ## Bash fallback (rare)

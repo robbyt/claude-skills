@@ -13,7 +13,7 @@ Use Codex to review git changes for bugs, security issues, and style problems. C
 
 ## Model
 
-**Pin `model: "gpt-6.2-sol"` with `config: { "model_reasoning_effort": "medium" }`** for non-trivial diffs. For small diffs (~< 100 changed lines, single function, no security surface) use `model: "gpt-6-luna"` with `config: { "model_reasoning_effort": "low" }` to save quota. **Security- or performance-focused reviews always stay on `gpt-6.2-sol` at `medium`** — don't downgrade. Set model+effort on the opening call only; `codex-reply` reuses them unless you escalate. See `../references/patterns.md` → Models and Reasoning effort. **Escalate to `gpt-6.2-astra`** (pass `model` + `config` on the `codex-reply`) from round 3, when a disagreement survives a round, or when re-reviewing the same diff in a fresh thread — see `../references/patterns.md` → Escalating to Astra.
+**Pin `model: "gpt-6.2-sol"` with `config: { "model_reasoning_effort": "medium" }`** for non-trivial diffs. For small diffs (~< 100 changed lines, single function, no security surface) use `model: "gpt-6-luna"` with `config: { "model_reasoning_effort": "low" }` to save quota. **Security- or performance-focused reviews always stay on `gpt-6.2-sol` at `medium`** — don't downgrade. Set model+effort on the opening call only; `codex-reply` reuses them unless you escalate. See `../references/patterns.md` → Models and Reasoning effort. **Escalate to `gpt-6.3-astra`** (pass `model` + `config` on the `codex-reply`) from round 3, when a disagreement survives a round, or when re-reviewing the same diff in a fresh thread — see `../references/patterns.md` → Escalating to Astra.
 
 ## Flow
 
@@ -89,7 +89,7 @@ When you're still working on the same diff, **continue the existing thread** rat
 
 Typical loop: initial review → Claude implements a fix → `codex-reply` asking "does the revised code still have the issue?" → Codex confirms or flags new concern → repeat.
 
-**Cap at 3–4 rounds total, and run round 3 onward on `gpt-6.2-astra`.** Diff reviews should converge fast; if you're still going at round 5, stop and surface the remaining disagreement to the user rather than letting the two models debate indefinitely.
+**Cap at 3–4 rounds total, and run round 3 onward on `gpt-6.3-astra`.** Diff reviews should converge fast; if you're still going at round 5, stop and surface the remaining disagreement to the user rather than letting the two models debate indefinitely.
 
 **`threadId` is an MCP argument — pass it as the `threadId` field of `codex-reply`, not in the `prompt` text.** See `../references/mcp-schema.md` for wrong-vs-right examples.
 
@@ -112,11 +112,11 @@ mcp__plugin_codex_cli__codex-reply({
   "prompt": "I've re-written codex-review.diff with a fix — please re-read the file. I added a try/catch around parseToken that returns 401 on any JWT parse error. Does this address your concern?"
 })
 
-# Round 3 — triage; escalate to gpt-6.2-astra (the thread keeps its history)
+# Round 3 — triage; escalate to gpt-6.3-astra (the thread keeps its history)
 mcp__plugin_codex_cli__codex-reply({
   "threadId": "019da14b-...",
   "prompt": "Of the remaining issues, which are merge-blockers vs. nits we can defer?",
-  "model": "gpt-6.2-astra",
+  "model": "gpt-6.3-astra",
   "config": { "model_reasoning_effort": "medium" }
 })
 ```

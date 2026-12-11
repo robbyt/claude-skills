@@ -181,11 +181,11 @@ test("codex-reply can switch the thread to a stronger model, and later replies k
   const s = startServer();
   t.after(s.stop);
   await s.call("codex", { prompt: "a", model: "gpt-6.2-sol", config: { model_reasoning_effort: "medium", web_search: "live" } });
-  await s.call("codex-reply", { threadId: THREAD_ID, prompt: "b", model: "gpt-6.2-astra", config: { model_reasoning_effort: "high" } });
+  await s.call("codex-reply", { threadId: THREAD_ID, prompt: "b", model: "gpt-6.3-astra", config: { model_reasoning_effort: "high" } });
   await s.call("codex-reply", { threadId: THREAD_ID, prompt: "c" });
   const [, escalated, later] = s.calls().map((c) => c.argv.join(" "));
   for (const argv of [escalated, later]) {
-    assert.ok(argv.includes('-m gpt-6.2-astra -c model_reasoning_effort="high" -c web_search="live" resume'), argv);
+    assert.ok(argv.includes('-m gpt-6.3-astra -c model_reasoning_effort="high" -c web_search="live" resume'), argv);
   }
   const bad = await s.call("codex-reply", { threadId: THREAD_ID, prompt: "d", config: { x: [1] } });
   assert.equal(bad.isError, true);
