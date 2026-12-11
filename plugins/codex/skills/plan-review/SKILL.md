@@ -13,7 +13,7 @@ Use Codex to critique implementation plans for gaps, risks, and better alternati
 
 ## Model
 
-**Pin `model: "gpt-6.2-sol"` with `config: { "model_reasoning_effort": "medium" }`** on the opening call. Plan review benefits from flagship reasoning — don't downgrade to `gpt-6-luna` here. Set both on the first `codex` call only; `codex-reply` reuses them unless you escalate. Honor an explicit user-named model if given. See `../references/patterns.md` → Models and Reasoning effort. **Escalate to `gpt-6.2-astra`** (pass `model` + `config` on the `codex-reply`) from round 3, when a disagreement survives a round, or when re-reviewing the same plan in a fresh thread — see `../references/patterns.md` → Escalating to Astra.
+**Pin `model: "gpt-6.2-sol"` with `config: { "model_reasoning_effort": "medium" }`** on the opening call. Plan review benefits from flagship reasoning — don't downgrade to `gpt-6-luna` here. Set both on the first `codex` call only; `codex-reply` reuses them unless you escalate. Honor an explicit user-named model if given. See `../references/patterns.md` → Models and Reasoning effort. **Escalate to `gpt-6.3-astra`** (pass `model` + `config` on the `codex-reply`) from round 3, when a disagreement survives a round, or when re-reviewing the same plan in a fresh thread — see `../references/patterns.md` → Escalating to Astra.
 
 ## Flow
 
@@ -82,7 +82,7 @@ When you're still iterating on the same plan, **continue the existing thread** r
 
 Typical loop: initial critique → Claude revises the plan → `codex-reply` with the revised sections asking "does this address your concern?" → Codex confirms or pushes back → repeat.
 
-**Cap at 3–4 rounds total, and run round 3 onward on `gpt-6.2-astra`.** Plan review should converge fast; if you're still going at round 5, stop and surface the open questions to the user rather than letting the dialog spiral.
+**Cap at 3–4 rounds total, and run round 3 onward on `gpt-6.3-astra`.** Plan review should converge fast; if you're still going at round 5, stop and surface the open questions to the user rather than letting the dialog spiral.
 
 **`threadId` is an MCP argument — pass it as the `threadId` field of `codex-reply`, not in the `prompt` text.** See `../references/mcp-schema.md` for wrong-vs-right examples.
 
@@ -104,11 +104,11 @@ mcp__plugin_codex_cli__codex-reply({
   "prompt": "Revised step 3 to use an expand-contract migration with a reversible intermediate state:\n\n[REVISED SECTION]\n\nDoes this address the rollback concern?"
 })
 
-# Round 3 — triage remaining risks; escalate to gpt-6.2-astra (the thread keeps its history)
+# Round 3 — triage remaining risks; escalate to gpt-6.3-astra (the thread keeps its history)
 mcp__plugin_codex_cli__codex-reply({
   "threadId": "019da14b-...",
   "prompt": "Of the risks you flagged, which would actually block merge vs. which can be mitigated post-launch?",
-  "model": "gpt-6.2-astra",
+  "model": "gpt-6.3-astra",
   "config": { "model_reasoning_effort": "medium" }
 })
 ```

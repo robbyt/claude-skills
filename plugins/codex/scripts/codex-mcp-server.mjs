@@ -77,7 +77,7 @@ export const TOOLS = [
         model: {
           type: "string",
           description:
-            "Optional. Switch the thread to this model for this and later replies, e.g. escalate to gpt-6.2-astra. The thread keeps its history.",
+            "Optional. Switch the thread to this model for this and later replies, e.g. escalate to gpt-6.3-astra. The thread keeps its history.",
         },
         config: {
           type: "object",

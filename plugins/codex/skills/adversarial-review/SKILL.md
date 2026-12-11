@@ -80,7 +80,7 @@ Next steps: …
 
 ## Follow-ups
 
-To dig into one finding, or to check whether a fix resolves it, use `mcp__plugin_codex_cli__codex-reply` with the `threadId` argument from the result. Don't put the threadId in the prompt. Re-save the diff first if the code changed, and say so in the prompt ("codex-review.diff was regenerated after the fix — re-read it"). From round 3, or if a finding is still disputed after a round, pass `"model": "gpt-6.2-astra"` and `"config": { "model_reasoning_effort": "medium" }` on the `codex-reply` (see `../references/patterns.md` → Escalating to Astra). Re-running an adversarial review on a revised version of the same change also opens on `gpt-6.2-astra`. Cap follow-ups at 3–4 rounds.
+To dig into one finding, or to check whether a fix resolves it, use `mcp__plugin_codex_cli__codex-reply` with the `threadId` argument from the result. Don't put the threadId in the prompt. Re-save the diff first if the code changed, and say so in the prompt ("codex-review.diff was regenerated after the fix — re-read it"). From round 3, or if a finding is still disputed after a round, pass `"model": "gpt-6.3-astra"` and `"config": { "model_reasoning_effort": "medium" }` on the `codex-reply` (see `../references/patterns.md` → Escalating to Astra). Re-running an adversarial review on a revised version of the same change also opens on `gpt-6.3-astra`. Cap follow-ups at 3–4 rounds.
 
 ## Safety
 

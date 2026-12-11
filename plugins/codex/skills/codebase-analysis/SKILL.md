@@ -13,7 +13,7 @@ Use Codex to get a second-opinion architectural read of the current project, wit
 
 ## Model
 
-**Pin `model: "gpt-6.2-sol"` with `config: { "model_reasoning_effort": "medium" }`** on the opening call. Codebase analysis benefits from the flagship's reasoning across many files — don't downgrade to `gpt-6-luna` here. Set both on the first `codex` call only; `codex-reply` reuses them unless you escalate. Honor an explicit user-named model if given. See `../references/patterns.md` → Models and Reasoning effort. **Escalate to `gpt-6.2-astra`** (pass `model` + `config` on the `codex-reply`) from round 3, when a disagreement survives a round, or when re-reviewing the same area in a fresh thread — see `../references/patterns.md` → Escalating to Astra.
+**Pin `model: "gpt-6.2-sol"` with `config: { "model_reasoning_effort": "medium" }`** on the opening call. Codebase analysis benefits from the flagship's reasoning across many files — don't downgrade to `gpt-6-luna` here. Set both on the first `codex` call only; `codex-reply` reuses them unless you escalate. Honor an explicit user-named model if given. See `../references/patterns.md` → Models and Reasoning effort. **Escalate to `gpt-6.3-astra`** (pass `model` + `config` on the `codex-reply`) from round 3, when a disagreement survives a round, or when re-reviewing the same area in a fresh thread — see `../references/patterns.md` → Escalating to Astra.
 
 ## Basic call
 
@@ -78,7 +78,7 @@ Typical loop:
 1. Initial consult → save the `threadId` from the response.
 2. Claude reads related files / runs a query / makes a change.
 3. `codex-reply` with new findings or a follow-up question.
-4. Repeat — but **cap at 3–4 rounds total**, and run round 3 onward on `gpt-6.2-astra`. If the thread isn't converging, stop and bring the current state back to the user.
+4. Repeat — but **cap at 3–4 rounds total**, and run round 3 onward on `gpt-6.3-astra`. If the thread isn't converging, stop and bring the current state back to the user.
 
 **`threadId` is an MCP argument — pass it as the `threadId` field of `codex-reply`, not in the `prompt` text.** See `../references/mcp-schema.md` for wrong-vs-right examples.
 
@@ -100,11 +100,11 @@ mcp__plugin_codex_cli__codex-reply({
   "prompt": "src/session/rotate.ts shows a 15m rotation window, not the 1h you assumed. Does that change anything in your flow map?"
 })
 
-# Round 3 — drill into a specific layer; escalate to gpt-6.2-astra (the thread keeps its history)
+# Round 3 — drill into a specific layer; escalate to gpt-6.3-astra (the thread keeps its history)
 mcp__plugin_codex_cli__codex-reply({
   "threadId": "019da14b-...",
   "prompt": "Focus on the data layer. What invariants does this flow depend on and where are they enforced?",
-  "model": "gpt-6.2-astra",
+  "model": "gpt-6.3-astra",
   "config": { "model_reasoning_effort": "medium" }
 })
 ```
