@@ -224,7 +224,7 @@
       "name": "api-design",
       "description": "API design review, audit, and architecture guidance based on Google API Improvement Proposals (AIPs). Covers resource-oriented design, standard methods, ETags, idempotency, pagination, error handling, backward compatibility, and BFF/backend separation.",
       "source": "./plugins/api-design",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "author": {
         "name": "robbyt"
       },

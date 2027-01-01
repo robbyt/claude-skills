@@ -16,16 +16,25 @@ generate_review.py read it):
       transcript.jsonl      raw stream-json
       transcript.md         prompt, tool calls, answer
       timing.json           duration and tokens
-      run.json              skill_triggered, tool counts, exit code
+      run.json              skill_triggered, tool counts, exit code, inputs
+
+<model> is the model ID without the "claude-" prefix (e.g. opus-5-6), so two
+versions of the same family never share a directory.
+
+Rerunning the same command resumes. A run is reused only if it finished
+cleanly (exit 0, a non-error result, a non-empty answer) and was made with
+the same plugin path, prompt and input files. Any other run directory is
+cleared, including a stale grading.json, and run again.
 
 Usage:
-  run_evals.py --workspace DIR --iteration 1 \
-      --config no_skill= --config old_skill=/path/to/old-plugin \
+  run_evals.py --workspace DIR --iteration 1 \\
+      --config no_skill= --config old_skill=/path/to/old-plugin \\
       --models claude-opus-5-6,claude-sonnet-5-6 --reps 2 --parallel 8
 """
 
 import argparse
 import concurrent.futures as cf
+import hashlib
 import json
 import shutil
 import subprocess
@@ -38,8 +47,40 @@ TOOLS = "Read,Glob,Grep,Skill"
 SKILL_NAME = "api-review"
 
 
-def short_model(model: str) -> str:
-    return model.replace("claude-", "").split("-")[0]
+def model_dir(model: str) -> str:
+    # Keep the version: opus-4-6 and opus-5-6 must not share results.
+    return model.removeprefix("claude-")
+
+
+def inputs_hash(ev: dict) -> str:
+    """Hash the prompt and input files, so editing an eval invalidates old runs."""
+    h = hashlib.sha256(ev["prompt"].encode())
+    for f in ev.get("files", []):
+        h.update(f.encode())
+        h.update((EVALS_DIR / f).read_bytes())
+    return h.hexdigest()[:16]
+
+
+def completed(run_dir: Path, plugin=None, inputs=None):
+    """Return the saved run.json if the run finished cleanly, else None.
+
+    When plugin/inputs are given, a run made with a different plugin path or
+    different eval inputs also counts as not done.
+    """
+    try:
+        info = json.loads((run_dir / "run.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    ok = (
+        info.get("exit_code") == 0
+        and not info.get("is_error", False)
+        and info.get("answer_chars", 0) > 0
+    )
+    if plugin is not None and info.get("plugin") != plugin:
+        ok = False
+    if inputs is not None and info.get("inputs") != inputs:
+        ok = False
+    return info if ok else None
 
 
 def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
@@ -47,13 +88,18 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     eval_dir = (
         workspace
         / f"iteration-{iteration}"
-        / short_model(model)
+        / model_dir(model)
         / f"eval-{ev['id']:02d}-{ev['name']}"
     )
     run_dir = eval_dir / config / f"run-{rep}"
-    if (run_dir / "run.json").exists():
-        return json.loads((run_dir / "run.json").read_text())
-    (run_dir / "outputs").mkdir(parents=True, exist_ok=True)
+    inputs = inputs_hash(ev)
+    done = completed(run_dir, plugin, inputs)
+    if done:
+        return done
+    # Start clean, so nothing from a failed attempt (e.g. grading.json) survives.
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
+    (run_dir / "outputs").mkdir(parents=True)
     meta = {
         "eval_id": ev["id"],
         "eval_name": ev["name"],
@@ -63,9 +109,15 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     (eval_dir / "eval_metadata.json").write_text(json.dumps(meta, indent=2))
 
     cwd = Path(tempfile.mkdtemp(prefix=f"apireview-{ev['id']}-"))
-    for f in ev.get("files", []):
-        shutil.copy(EVALS_DIR / f, cwd / Path(f).name)
+    try:
+        for f in ev.get("files", []):
+            shutil.copy(EVALS_DIR / f, cwd / Path(f).name)
+        return _execute(ev, model, config, plugin, rep, run_dir, cwd, inputs, timeout)
+    finally:
+        shutil.rmtree(cwd, ignore_errors=True)
 
+
+def _execute(ev, model, config, plugin, rep, run_dir, cwd, inputs, timeout) -> dict:
     cmd = [
         "claude",
         "-p",
@@ -92,12 +144,14 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     start = time.time()
     try:
         proc = subprocess.run(
-            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout
+            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
         )
         out, code = proc.stdout, proc.returncode
         err = proc.stderr
     except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        # On timeout the partial output is raw bytes and may end mid-character.
+        raw = e.stdout or b""
+        out = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
         code, err = -9, "timeout"
     elapsed = time.time() - start
     (run_dir / "transcript.jsonl").write_text(out)
@@ -155,15 +209,42 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
         "model": model,
         "config": config,
         "rep": rep,
+        "plugin": plugin,
+        "inputs": inputs,
         "exit_code": code,
+        # A result event can report an error (e.g. max turns) with exit code 0.
+        "is_error": bool(result.get("is_error", not result)),
+        "subtype": result.get("subtype"),
         "skill_triggered": skill_triggered,
         "tool_counts": tool_counts,
         "answer_chars": len(answer),
         "stderr_tail": (err or "")[-500:],
     }
+    # Written last: its presence marks the run as complete.
     (run_dir / "run.json").write_text(json.dumps(info, indent=2))
-    shutil.rmtree(cwd, ignore_errors=True)
     return info
+
+
+def parse_configs(ap, raw):
+    # Runs execute in a scratch cwd, so a relative plugin path would point
+    # nowhere there. Resolve it against the directory the runner was started in.
+    configs, seen = [], set()
+    for c in raw:
+        name, sep, plugin = c.partition("=")
+        if not sep or not name:
+            ap.error(f"--config {c!r}: expected name=plugin_dir (or name= for none)")
+        if name in seen:
+            ap.error(f"--config {name}: duplicate config name")
+        seen.add(name)
+        if plugin:
+            path = Path(plugin).expanduser().resolve()
+            if not (path / ".claude-plugin" / "plugin.json").is_file():
+                ap.error(
+                    f"--config {name}: not a plugin dir (no .claude-plugin/plugin.json): {plugin}"
+                )
+            plugin = str(path)
+        configs.append((name, plugin))
+    return configs
 
 
 def main():
@@ -189,12 +270,13 @@ def main():
     if a.evals:
         keep = {int(x) for x in a.evals.split(",")}
         evals = [e for e in evals if e["id"] in keep]
-    configs = [c.split("=", 1) for c in a.config]
+    configs = parse_configs(ap, a.config)
+    models = list(dict.fromkeys(m.strip() for m in a.models.split(",") if m.strip()))
     jobs = [
         (ev, m, name, plugin, rep)
         for rep in range(1, a.reps + 1)
         for ev in evals
-        for m in a.models.split(",")
+        for m in models
         for name, plugin in configs
     ]
     print(f"{len(jobs)} runs, parallel={a.parallel}", flush=True)
@@ -208,10 +290,11 @@ def main():
                 r = f.result()
                 print(
                     f"[{i}/{len(jobs)}] {r['model']} {r['config']} {r['eval']} rep{r['rep']} "
-                    f"exit={r['exit_code']} skill={r['skill_triggered']} chars={r['answer_chars']}",
+                    f"exit={r['exit_code']} error={r.get('is_error')} "
+                    f"skill={r['skill_triggered']} chars={r['answer_chars']}",
                     flush=True,
                 )
-            except Exception as ex:  # keep going; a rerun resumes missing runs
+            except Exception as ex:  # noqa: BLE001  keep going; a rerun retries it
                 j = futs[f]
                 print(
                     f"[{i}/{len(jobs)}] ERROR {j[1]} {j[2]} {j[0]['name']} rep{j[4]}: {ex}",

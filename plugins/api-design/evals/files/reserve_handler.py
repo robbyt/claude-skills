@@ -8,8 +8,9 @@
 #
 # Two pickers grabbing the last units at the same time is common during peak.
 
-from flask import Blueprint, request, jsonify
-from .db import session, Item
+from flask import Blueprint, jsonify, request
+
+from .db import Item, session
 
 bp = Blueprint("stock", __name__)
 

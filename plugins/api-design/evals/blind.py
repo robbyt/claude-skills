@@ -19,6 +19,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from run_evals import completed
+
 
 def runs(iteration: Path):
     for model_dir in sorted(
@@ -34,8 +36,15 @@ def prepare(iteration: Path):
     if blind.exists():
         shutil.rmtree(blind)
     by_eval = {}
+    skipped = []
     for eval_name, run_dir in runs(iteration):
+        # Failed, timed-out or empty runs are infrastructure problems, not samples.
+        if completed(run_dir) is None:
+            skipped.append(str(run_dir))
+            continue
         by_eval.setdefault(eval_name, []).append(run_dir)
+    for d in skipped:
+        print(f"warning: skipping incomplete run {d}", file=sys.stderr)
     key = {}
     for eval_name, dirs in by_eval.items():
         rng = random.Random(eval_name)
@@ -84,5 +93,6 @@ def apply(iteration: Path, grades_path: Path):
 
 
 if __name__ == "__main__":
-    cmd, it = sys.argv[1], Path(sys.argv[2])
+    # Resolve so key.json holds absolute paths that work from any cwd.
+    cmd, it = sys.argv[1], Path(sys.argv[2]).resolve()
     prepare(it) if cmd == "prepare" else apply(it, Path(sys.argv[3]))

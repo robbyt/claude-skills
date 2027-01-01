@@ -51,7 +51,8 @@ Authors should choose in this order: (1) standard methods, (2) batch or aggregat
 - The resource URI (`https://library.googleapis.com/v1/publishers/123/books/...`) adds scheme, endpoint and version. The version is never part of the resource name, because names persist across major versions.
 
 ### Request fields
-- Get/Update/Delete/custom-on-resource requests: the first field **should** be `string name` (it **must** be a string called `name`) and **should** carry `google.api.resource_reference { type: ... }`.
+- Requests that retrieve or act on an existing resource (Get, Delete, custom methods such as `ArchiveBook`): the first field **should** be the resource name, which **must** be a `string` called `name`, and it **should** carry `google.api.resource_reference { type: ... }` (AIP-122).
+- **Update is the exception (AIP-134).** The request carries the resource message itself (`Book book = 1`, mapped to the PATCH body), and the name comes from `book.name`, bound in the path as `{book.name=publishers/*/books/*}`. Don't flag an Update request for lacking a top-level `name` field, and don't recommend adding one.
 - List/Create requests: the first field **should** be `string parent`, annotated with the parent's `type`. If there is more than one possible parent type, annotate with `child_type` instead. Fields **should not** be called `parent` for any other purpose.
 
 ### Fields referencing other resources

@@ -77,7 +77,12 @@ With client-assigned names, Update **may** expose `bool allow_missing`:
 - `PATCH /v1/publishers/p1/books/b1?updateMask=title,author` with the Book as the body. In proto3 JSON a FieldMask is one comma-separated string of lowerCamelCase paths (protobuf JSON mapping, not an AIP rule).
 - Body `etag` ↔ `ETag` response header / `If-Match` request header (general practice). **They differ on status:** AIP mismatch is `ABORTED` → **409**; RFC 9110 `If-Match` failure is **412 Precondition Failed**. A missing required precondition is `INVALID_ARGUMENT` (400) in AIP-154 vs `428 Precondition Required` (RFC 6585). Pick one convention per API and document it.
 - JSON Merge Patch (RFC 7396) is the common plain-JSON alternative to field masks: `null` deletes a field, and there is no way to replace a single array element (general practice). AIP masks clear a field by naming it in the mask and sending it empty. Don't mix the two in one API.
-- `allow_missing=true` is an upsert. In plain HTTP, `If-None-Match: *` (create only) and `If-Match` (update only) express the same intent (general practice).
+- `allow_missing=true` is an upsert: it updates the resource if it exists and creates it if not. HTTP preconditions do **not** express that (RFC 9110 semantics, not an AIP rule):
+  - `If-None-Match: *` restricts a PUT to create-only. It fails with 412 if the resource exists.
+  - `If-Match: <etag>` restricts a write to update-only (of that version). It fails with 412 if the resource is missing or changed.
+  - An unconditional `PUT` to the resource URL is *create-or-replace*. That is not the same as `allow_missing`: on an existing resource, `allow_missing` updates only the fields in `update_mask`, while PUT replaces the whole resource (and AIP-134 steers away from PUT).
+  - The closest plain-HTTP equivalent of a masked upsert is a `PATCH` that the server documents as creating the resource when it is missing. RFC 5789 permits a PATCH to create.
+  - Use the headers only when a client needs create-only or update-only semantics.
 
 ## Recent changes
 

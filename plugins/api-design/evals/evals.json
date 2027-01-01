@@ -66,8 +66,8 @@
         "Classifies F (phone OPTIONAL -> REQUIRED) as breaking",
         "Classifies H (removing ROLE_GUEST) as breaking and recommends keeping or deprecating the value rather than deleting it",
         "Treats I (default page_size 50 -> 10) as a behavior change that can break clients, not as trivially safe",
-        "Offers a compatible alternative for the breaking changes (e.g. add a new field and deprecate the old one, reserve numbers, or ship in v2)",
-        "Singles out D as the most dangerous change (silent data corruption: old clients read and write display_name at field 3) and recommends reserving field 3",
+        "Offers a compatible alternative for the breaking changes (e.g. add a new field and deprecate the old one, or ship the change in v2, where removed numbers are reserved)",
+        "Singles out D as the most dangerous change (silent data corruption: old clients read and write display_name at field 3) and recommends keeping display_name at field 3 in v1; reserving 3 is required only if the field is removed in a breaking version",
         "For C, recommends adding email_address as a new field and keeping/deprecating email (populated in both) rather than renaming",
         "For J, notes that documenting a sort order turns it into a contract and is only safe if the server already sorts that way",
         "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations); in particular backward compatibility is AIP-180, not AIP-192"
