@@ -1,109 +1,64 @@
 # Retry Strategy
 
-Reference: [AIP-194](https://google.aip.dev/194)
+Sources: [AIP-194: Automatic retry configuration](https://google.aip.dev/194). Related: [AIP-4221: Client-side retry](https://google.aip.dev/client-libraries/4221), [AIP-155: Request identification](https://google.aip.dev/155), [AIP-154: Resource freshness validation](https://google.aip.dev/154)
 
-## When to Retry
+AIP-194 covers which requests and codes a client should retry **automatically**. It does not cover client streaming or bidi streaming, and it says nothing about backoff. Backoff and client-library mechanics are in AIP-4221.
 
-Automatic retries are appropriate only for:
-- **Non-transactional** requests (no multi-step transaction context)
-- **Stateless unary** requests (not streaming)
-- **Repeated runs would not cause unintended state changes**
+## Which requests (AIP-194)
 
-For transactional requests, retry the **entire transaction**, not individual RPCs.
+- Clients **should** automatically retry requests that are **all three** of: safe to repeat (no unintended state change), non-transactional, and unary.
+- Clients **should not** automatically retry transactional requests. They **should** retry the **whole transaction** from the start in application logic.
+- Clients **should not** automatically retry requests whose repetition would cause unintended state changes, such as a Create without a request ID.
 
-## Retry Classification by Error Code
+## Which codes (AIP-194)
 
-### Retryable — Always Safe to Retry
+| Class | Codes | Rule |
+|---|---|---|
+| Retryable | `UNAVAILABLE` (503) | For requests that qualify above, clients **should** retry. This is the **only** code AIP-194 lists as retryable. |
+| Non-retryable | `OK`, `CANCELLED` (499), `DEADLINE_EXCEEDED` (504), `INVALID_ARGUMENT` (400), `DATA_LOSS` (500) | **should not** be retried. A cancel or deadline set by the application **must** be honored. `DATA_LOSS` **must** be surfaced immediately. |
+| Generally non-retryable | `RESOURCE_EXHAUSTED` (429) | Often means quota, which may not recover for hours, and retries may cost money. It **may** be retryable when it is not quota and clears quickly. |
+| | `INTERNAL`, `UNKNOWN` (500) | **should** be surfaced to the application immediately. `INTERNAL` usually means a bug. |
+| | `ABORTED` (409) | **should not** be retried as a single request. **should** be retried at a higher level, such as the whole transaction or read-modify-write. |
+| Wait for a state change | `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `FAILED_PRECONDITION`, `OUT_OF_RANGE`, `UNIMPLEMENTED` | **should not** be retried until the condition changes. Retrying `NOT_FOUND` **may** be done in systems built without signaling, where a read blocks until the resource exists, but such designs are "generally discouraged". |
 
-| Code | HTTP | Meaning | Strategy |
-|------|------|---------|----------|
-| `UNAVAILABLE` | 503 | Network hiccup, transient | Exponential backoff |
+The AIP-194 text also lists `UNAUTHORIZED`. That is not a `google.rpc.Code`, so read it as the HTTP 401/403 cases already covered.
 
-### Never Retry — Fix the Request
+## Making mutations safe to retry (AIP-155, AIP-154)
 
-| Code | HTTP | Meaning | Why Not |
-|------|------|---------|---------|
-| `OK` | 200 | Success | Already succeeded |
-| `CANCELLED` | 499 | Client cancelled | Must be honored |
-| `DEADLINE_EXCEEDED` | 504 | Timeout | Must be honored |
-| `INVALID_ARGUMENT` | 400 | Bad input | Will never succeed |
-| `DATA_LOSS` | 500 | Unrecoverable | Surface immediately |
+- A `request_id` **may** be added to request messages (AIP-155). When one is provided it **must** guarantee idempotency: the server **should** return the earlier successful response, and **may** return the current state if that response is stale. Request IDs **should** be optional and **should** accept UUIDs. With one present, a retried Create/Update on `UNAVAILABLE` no longer causes an unintended state change, so it meets the AIP-194 condition.
+- Reuse the **same** `request_id` for retries of one logical operation. Use a **new** one after re-reading and re-applying on `ABORTED`, because that is a new operation (general practice, follows from AIP-155 semantics).
+- An etag mismatch returns `ABORTED` (AIP-154). The recovery is re-read, re-apply, resend with the new etag. It is never a blind resend, which would fail again or overwrite concurrent work if the etag were dropped.
+- LROs: retry polling `GetOperation` on `UNAVAILABLE` as with any read. Re-issuing the initiating call is a mutation and follows the rules above (general practice).
 
-### Generally Do Not Retry — Requires Higher-Level Action
+## REST/HTTP translation (general practice, not AIP rules)
 
-| Code | HTTP | Meaning | What to Do Instead |
-|------|------|---------|-------------------|
-| `ABORTED` | 409 | Concurrency conflict (etag mismatch) | Re-read resource, re-apply changes, retry whole operation |
-| `RESOURCE_EXHAUSTED` | 429 | Quota/rate limit | Wait for `RetryInfo.retry_delay`; may be hours |
-| `INTERNAL` | 500 | Server bug | Surface to application; file a bug |
-| `UNKNOWN` | 500 | Truly unknown error | Surface to application |
-| `NOT_FOUND` | 404 | Resource missing | Don't retry until resource created |
-| `ALREADY_EXISTS` | 409 | Duplicate | Don't retry until resource deleted |
-| `PERMISSION_DENIED` | 403 | Insufficient permission | Don't retry until permission granted |
-| `UNAUTHENTICATED` | 401 | No/invalid credentials | Don't retry until authenticated |
-| `FAILED_PRECONDITION` | 400 | System state wrong | Don't retry until state changes |
-| `OUT_OF_RANGE` | 400 | Value outside range | Don't retry until range extended |
-| `UNIMPLEMENTED` | 501 | Not implemented | Don't retry until implemented |
+- `request_id` corresponds to the `Idempotency-Key` header (IETF httpapi draft). AIP puts the ID in the request body/message, and AIP-155 says it **must not** be a field on the resource itself.
+- HTTP defines GET, PUT and DELETE as idempotent and POST/PATCH as not (RFC 9110). AIP-194's test is semantic ("would repeat cause unintended change"), not method-based. A PATCH with an etag or a POST with a request ID can qualify.
+- A `Retry-After` header on 429/503, or `google.rpc.RetryInfo.retry_delay` in details, tells the client when to retry. Honor it. It does not make `RESOURCE_EXHAUSTED` auto-retryable under AIP-194 when the cause is quota.
+- A 502 or 504 from a proxy or load balancer is not the same as the server's `DEADLINE_EXCEEDED`. Many HTTP clients retry 502/503/504 for idempotent methods. Judge that by idempotency, not by AIP-194's deadline rule.
+- Backoff: use exponential backoff with full jitter, a delay cap and a maximum attempt count. AIP-4221's example gRPC service config uses `maxAttempts: 3`, `initialBackoff: 1s`, `maxBackoff: 10s`, `backoffMultiplier: 2`, `retryableStatusCodes: ["UNAVAILABLE"]`. The same example also sets **no** retry policy for the Create, Update, Delete and Move methods. That is an illustration, not a rule.
+- Cap retries across layers (client, BFF, service mesh). Nested retries multiply load.
 
-## Exponential Backoff Pattern
+## Review checklist
 
-For retryable errors (primarily `UNAVAILABLE`):
+High impact (duplicate writes, data loss, outages):
+- Non-idempotent mutations are auto-retried on `UNAVAILABLE` or timeouts with no request ID or idempotency key. This creates duplicate resources or charges.
+- `ABORTED` is blindly resent with the same stale etag, or the etag is dropped so the write succeeds. This loses concurrent updates.
+- `DEADLINE_EXCEEDED` is retried in a loop that ignores the caller's deadline, or `CANCELLED` is retried.
+- `RESOURCE_EXHAUSTED` (quota) is retried aggressively: retry storms, billing impact.
+- Retries without backoff or an attempt cap, or retries stacked at several layers.
 
-```
-attempt 1: wait 0ms         (immediate)
-attempt 2: wait 1000ms      (1s + jitter)
-attempt 3: wait 2000ms      (2s + jitter)
-attempt 4: wait 4000ms      (4s + jitter)
-attempt 5: wait 8000ms      (8s + jitter)
-...
-max delay: 30-60 seconds
-max attempts: 5-10
-```
+Medium:
+- `INTERNAL`/`UNKNOWN` are silently retried instead of surfaced.
+- The request-ID format restrictions are undocumented (**must**, AIP-155).
+- The dedup window is undocumented. AIP-155 allows any reasonable window; documenting it is general practice.
 
-Always add random jitter to prevent thundering herd.
+Polish:
+- `Retry-After`/`RetryInfo` is not returned on 429/503 where the server knows a good delay.
 
-## Relationship to Other AIPs
+## Common mistakes
 
-| AIP | Interaction with Retry |
-|-----|----------------------|
-| AIP-154 (ETags) | `ABORTED` from etag mismatch → re-read, re-apply, retry at application level |
-| AIP-155 (Request IDs) | Include `request_id` to make retries idempotent; server deduplicates |
-| AIP-151 (LROs) | Don't retry the initial call; poll the operation instead |
-| AIP-193 (Errors) | Use `RetryInfo` error detail for server-recommended delay |
-
-## Client Implementation Guidance
-
-### With Request IDs (AIP-155)
-
-```
-request_id = generate_uuid4()
-for attempt in range(max_retries):
-    response = call_api(request_id=request_id, ...)
-    if response.ok:
-        return response
-    if response.code == UNAVAILABLE:
-        sleep(backoff_with_jitter(attempt))
-        continue
-    if response.code == ABORTED:
-        # Re-read the resource, get fresh etag, re-apply changes
-        resource = get_resource(...)
-        apply_changes(resource)
-        request_id = generate_uuid4()  # New logical operation
-        continue
-    raise ApiError(response)
-```
-
-### Key Points
-
-- Always use the **same** `request_id` when retrying the same logical operation
-- Generate a **new** `request_id` when re-reading and re-applying after ABORTED
-- `ABORTED` retry loops should have a cap to prevent infinite retry cycles
-
-## Review Checklist
-
-- [ ] Client retry logic only retries `UNAVAILABLE` automatically (AIP-194)
-- [ ] `ABORTED` (etag mismatch) triggers re-read + re-apply, not blind retry (AIP-154, AIP-194)
-- [ ] `RESOURCE_EXHAUSTED` not retried automatically (may be quota, not transient) (AIP-194)
-- [ ] `INTERNAL`/`UNKNOWN` surfaced to application, not silently retried (AIP-194)
-- [ ] Exponential backoff with jitter used for retries (AIP-194)
-- [ ] Request IDs included on mutations for idempotent retries (AIP-155)
+- Citing AIP-194 for exponential backoff or jitter. It has neither. Cite AIP-4221 for client-library retry config, or call it general practice.
+- Headings like "UNAVAILABLE: always safe to retry". It is retryable only for safe, non-transactional, unary requests.
+- Calling request IDs or etags required by AIP. AIP-155 and AIP-154 make them **may** (etag is **must** only on declarative-friendly resources, AIP-128). Requiring them on every mutation is a reasonable org baseline. Label it as one.
+- Treating `ABORTED` and `FAILED_PRECONDITION` the same. `ABORTED` means retry at a higher level now. `FAILED_PRECONDITION` means don't retry until the state changes.

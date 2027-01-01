@@ -1,158 +1,142 @@
 # API Design Audit Checklist
 
-Comprehensive checklist for reviewing APIs against AIP standards. Organized by severity.
-Each item includes the relevant AIP, what to look for, and how to fix it.
+Sources: the AIPs cited per item (current main of aip-dev/google.aip.dev at `b78e92a`).
+Use this for a full audit of an API surface. For a focused question, go straight to the
+topic reference instead.
 
-## CRITICAL — Concurrency & Data Safety
+Severity here means *consequence if shipped*, not how far the design is from Google style.
+An item moves up when the API is public or has many clients, and down when every client
+is first-party and deployed together. Check the input for each item before reporting it.
+"No etag" is a finding only if the resource really has none.
 
-### C1: No ETags on mutable resources (AIP-154)
-**Look for**: Resources that can be updated or deleted but have no `etag` field.
-**Risk**: TOCTOU race conditions. Concurrent writes silently overwrite each other.
-**Fix**: Add `string etag` to the resource. Return it on all responses. Check it on Update
-and Delete. Return `ABORTED` (409) on mismatch.
+## How to run an audit
 
-### C2: No idempotency on Create/mutation (AIP-155)
-**Look for**: Create and custom mutating methods without `request_id` field.
-**Risk**: Network retry creates duplicate resources or triggers duplicate side effects.
-**Fix**: Add `string request_id` (UUID4 format) to request messages. Deduplicate server-side.
+1. Identify the stack (proto/gRPC, OpenAPI/REST, handler code), the audience (public,
+   partner, internal), and the lifecycle stage (pre-freeze, live GA, pre-release).
+2. Walk the sections below. For each hit, record the location, a concrete failure
+   scenario, the fix, and the AIP.
+3. Sort the findings into: **Fix before clients depend on it**, **Should fix**, and
+   **Can add later**. Lead with a one-line verdict.
+4. Note briefly what is already right, so the team knows what not to change.
 
-### C3: Using PUT instead of PATCH (AIP-134)
-**Look for**: HTTP `PUT` on update endpoints.
-**Risk**: Adding new fields to the resource breaks existing clients (they unknowingly erase
-new fields).
-**Fix**: Switch to `PATCH` with `update_mask`. Support `*` mask for full-replacement use case.
+## 1. Data safety and concurrency (usually fix now)
 
-### C4: State transitions via Update (AIP-216, AIP-136)
-**Look for**: State/status fields that are writable via PATCH/PUT.
-**Risk**: State transitions have business logic and side effects that bypass validation.
-**Fix**: Make state fields OUTPUT_ONLY. Create custom methods for transitions (`:activate`,
-`:suspend`, `:archive`).
+- **Lost updates on mutable resources.** The resource has no `etag` (AIP-154), or Update
+  and Delete don't check it. A mismatch returns `ABORTED`/409 (AIP-154). In REST, use
+  `ETag` plus `If-Match`, which conventionally fails with 412 (general practice).
+- **Client-side read-modify-write of counters or balances.** Clients compute a value and
+  write it back as an absolute number. Fix with a custom method (AIP-136) such as
+  `:reserve` or `:adjust` that applies a delta atomically on the server. Relying on etags
+  alone causes retry storms on hot records (both are general practice).
+- **Non-idempotent retried mutations.** Creates, charges or state transitions that clients
+  retry without a `request_id` (AIP-155). A request ID must guarantee idempotency. A
+  duplicate should return the original response, or may return the current state.
+  `Idempotency-Key` is the REST equivalent (general practice).
+- **State changed through Update.** `state`/`status` is writable through Update or PUT.
+  Make it `OUTPUT_ONLY` and move transitions into custom methods (AIP-216, AIP-136).
+- **Full replacement from clients that may lag.** PUT, or `update_mask: "*"`, lets older
+  clients wipe fields they don't know about (AIP-134). This is low risk when all clients
+  ship together and always send the whole form.
+- **Money or exact quantities as floats.** Use `google.type.Money` (AIP-213, AIP-141).
+  Integer minor units or a decimal string with a currency are acceptable alternatives
+  (general practice).
+- **Server-owned values accepted from the client.** Prices, amounts, totals, approver IDs
+  or ownership fields are taken from the request body (AIP-129, AIP-203 `OUTPUT_ONLY`).
 
-### C5: BFF contains database connections
-**Look for**: SQL imports, ORM configuration, connection pool setup in BFF code.
-**Risk**: BFF owns data integrity. Schema changes break the BFF. No contract enforcement.
-**Fix**: Move all data access to backend API. BFF calls API endpoints only.
+## 2. Security and information leaks (usually fix now)
 
-## HIGH — Resource Design
+- **Existence disclosure.** The response differs between "doesn't exist" and "exists but
+  forbidden". Return `PERMISSION_DENIED`/403 regardless of existence. Check authorization
+  before validation (AIP-211) and before the existence check (AIP-193). If the resource
+  doesn't exist, check read permission on the parent and return `NOT_FOUND` only if that
+  passes (AIP-211). A uniform 404 is RFC-permitted and leak-free, but AIP-211 argues
+  against it. Whichever you choose, match the body, error code and headers, not just the
+  status.
+- **Validation before authorization.** Validating the request first tells unauthorized
+  callers what is valid (AIP-211).
+- **Secrets returned in responses.** Secrets should be `INPUT_ONLY`, with an
+  `OUTPUT_ONLY` `<field>_set` boolean or an `OUTPUT_ONLY` `obfuscated_<field>` companion
+  (AIP-147).
+- **Aggregate counts that leak data.** For example, a `total` computed over all tenants.
+- **State-changing GET.** Link scanners, prefetchers and crawlers will trigger it. Custom
+  methods with side effects must use POST, and GET is for retrieving data (AIP-136).
+- **Authorization decided in a BFF or client** rather than by the backend or authz
+  service (see `bff-architecture.md`).
 
-### H1: Table-level CRUD instead of business operations (AIP-136)
-**Look for**: APIs that mirror database tables 1:1 with only CRUD operations.
-**Risk**: Callers must assemble business logic from raw data. Logic duplicated across clients.
-**Fix**: Design APIs around domain operations. Use custom methods for business actions.
+## 3. Decisions that are breaking to change later (fix before v1 / freeze)
 
-### H2: Non-hierarchical resource names (AIP-122)
-**Look for**: Flat IDs, GUIDs without parent context, or inconsistent naming.
-**Risk**: No clear ownership hierarchy. Harder to reason about permissions and scope.
-**Fix**: Use hierarchical names: `publishers/{publisher}/books/{book}`.
+- **Resource names.** Use a `name` field in a `collection/{id}` pattern (AIP-122), with
+  resource types annotated (AIP-123). Changing the pattern later is breaking (AIP-180).
+- **Enums.** The zero value should be `<ENUM>_UNSPECIFIED` (AIP-126). Package-level
+  values should be prefixed with the enum name. Document whether the enum is frozen.
+- **Field names and types.** Use `snake_case` and standard names (AIP-140, AIP-148).
+  Name `Timestamp` fields `*_time` and use `Duration` for spans (AIP-142). Use proto3 `optional`
+  where unset must differ from zero (AIP-149).
+- **List without pagination.** Adding pagination later is breaking (AIP-158). Use
+  `page_size` (coerced to a documented maximum), an opaque `page_token`, and
+  `next_page_token`.
+- **Field behavior.** Every request-message field must carry a `field_behavior`, at
+  minimum `REQUIRED`, `OPTIONAL` or `OUTPUT_ONLY` (AIP-203). Adding `REQUIRED`,
+  `OUTPUT_ONLY`, `INPUT_ONLY` or `IMMUTABLE` later is breaking (AIP-203). The resource's
+  `etag` should not have one (AIP-154, AIP-203).
+- **Long-running methods.** Work that might take a significant time (rule of thumb: 10
+  seconds) should return a `google.longrunning.Operation` (AIP-151). Switching an
+  existing method to return an Operation is breaking, so decide before the freeze or add
+  a separate `...LongRunning` method (AIP-136). In plain REST, use a 202 plus a status
+  resource (general practice).
+- **Hard vs soft delete.** Switching an existing hard Delete to soft delete changes the
+  behavior of Delete and Get and whether an ID can be reused (AIP-164, AIP-180).
+- **Versioning plan.** The major version is in the package and path (AIP-185), the
+  stability level is clear (AIP-181), and beta-blocking changes are done (AIP-205).
 
-### H3: Missing field behavior annotations (AIP-203)
-**Look for**: Fields with no documentation of required/optional/output_only behavior.
-**Risk**: Clients guess incorrectly. Some send output_only fields, others omit required ones.
-**Fix**: Annotate every field. For REST APIs, document in OpenAPI `required` and `readOnly`.
+## 4. Client recovery and operability (should fix)
 
-### H4: Custom methods using wrong HTTP verb (AIP-136)
-**Look for**: Custom methods using GET for mutations, or POST for read-only operations.
-**Risk**: Caching proxies cache GET mutations. POST read-only ops miss CDN caching.
-**Fix**: GET for read-only, POST for side effects.
+- **Error model.** Errors use `google.rpc.Status` with canonical codes, and every error
+  carries an `ErrorInfo` with a stable `reason` and `domain` (AIP-193). Never return 200
+  with an error body (general practice that follows from AIP-193). Avoid partial errors
+  (AIP-193).
+- **Retry behavior.** Use codes consistently so clients can apply AIP-194: retry
+  `UNAVAILABLE`, don't auto-retry `INVALID_ARGUMENT` or `FAILED_PRECONDITION`, and retry
+  `ABORTED` only at a higher level (re-read, then retry). Documenting which calls are
+  retryable is general practice.
+- **Recurring work** is a Job (AIP-152).
+- **Partial responses.** Use a view enum (AIP-157) or a side-channel field-mask parameter.
+  A `read_mask` request field is deprecated for Google APIs (AIP-157).
 
-### H5: Missing standard methods (AIP-121)
-**Look for**: Resources that lack Get, List, or Delete when those operations make sense.
-**Risk**: Clients work around missing methods with fragile alternatives.
-**Fix**: Implement standard methods. Get and List are almost always needed.
+## 5. Can add later (additive, non-breaking)
 
-## MEDIUM — Usability & Evolution
+- Filtering (AIP-160) and `order_by` (AIP-132).
+- Batch methods: AIP-231 Get, 233 Create, 234 Update, 235 Delete.
+- Validate-only (AIP-163).
+- `allow_missing` on Update and Delete (AIP-134, AIP-135).
+- Undelete and Expunge, on an API that already soft-deletes (AIP-164).
+- Cross-collection reads (AIP-159).
+- Revisions (AIP-162, draft).
 
-### M1: No pagination on List (AIP-158)
-**Look for**: List endpoints that return all results without `page_size`/`page_token`.
-**Risk**: Works fine until the collection grows. Then responses become huge, slow, and
-memory-intensive. Pagination is a breaking change to add later.
-**Fix**: Always include pagination fields, even for small collections.
+## Don't flag these as violations
 
-### M2: Generic error responses (AIP-193)
-**Look for**: All errors returning 500, or 200 with error body, or missing error details.
-**Risk**: Clients can't retry intelligently. Debugging is impossible. UX suffers.
-**Fix**: Use standard error codes. Include structured error details.
+- POST with a body for a complex read whose request could exceed URL limits (AIP-136).
+- An `Expunge` custom method next to soft delete (AIP-164).
+- No `field_behavior` on the resource's `etag` (AIP-203).
+- No `total_size` on List (it's optional, AIP-158).
+- No `request_id` on methods that clients don't retry blindly (it's a "may", AIP-155).
+- PUT on a first-party API where every client always sends the full resource. Mention the
+  trade-off; don't block on it.
 
-### M3: PERMISSION_DENIED leaks existence (AIP-193)
-**Look for**: Unauthorized users getting NOT_FOUND instead of PERMISSION_DENIED.
-**Risk**: Attackers can enumerate resources by checking which return 404 vs 403.
-**Fix**: Always check permission first. Return PERMISSION_DENIED if unauthorized.
-
-### M4: No backward compatibility assessment (AIP-192)
-**Look for**: API changes that remove fields, change types, or add required fields.
-**Risk**: Existing clients break on deploy.
-**Fix**: Only make additive changes. Use versioning for breaking changes.
-
-### M5: Long operations block request (AIP-151)
-**Look for**: API calls that take >10 seconds and don't return an Operation object.
-**Risk**: Client timeouts, retries that duplicate work, poor UX.
-**Fix**: Return `google.longrunning.Operation` for slow methods.
-
-## LOW — Polish & Best Practices
-
-### L1: No filtering support (AIP-160)
-**Look for**: List endpoints without `filter` parameter when users clearly need to query.
-**Fix**: Add `string filter` with documented expression syntax.
-
-### L2: No field masks (AIP-161)
-**Look for**: Update endpoints without `update_mask`; Get endpoints returning huge payloads.
-**Fix**: Add `update_mask` to Update. Consider `read_mask` for expensive resources.
-
-### L3: No soft delete (AIP-164)
-**Look for**: Resources that are expensive to recreate with only hard delete available.
-**Fix**: Implement soft delete with `delete_time`, `expire_time`, and Undelete method.
-
-### L4: No batch methods (AIP-235)
-**Look for**: Clients making many individual requests in loops.
-**Fix**: Add BatchGet, BatchCreate as needed.
-
-### L5: Inconsistent naming (AIP-122)
-**Look for**: Mixed naming conventions (camelCase vs snake_case, plural vs singular).
-**Fix**: Follow AIP conventions: snake_case in proto, camelCase in JSON, plural collections.
-
-## Risk Scoring
-
-Calculate risk score for audit prioritization:
-
-```
-Score = (CRITICAL × 5) + (HIGH × 3) + (MEDIUM × 2) + (LOW × 1)
-```
-
-| Score | Rating | Action |
-|-------|--------|--------|
-| 0 | Excellent | Ship it |
-| 1–5 | Good | Address before next release |
-| 6–15 | Needs Work | Address before integration |
-| 16–30 | High Risk | Block integration until resolved |
-| 31+ | Critical | Architectural redesign required |
-
-## Quick Review Template
+## Report shape
 
 ```markdown
-## API Design Review: [Service Name]
+**Verdict:** <one line: ship / ship after N fixes / redesign X>
 
-**Reviewer**: [Name]
-**Date**: [Date]
-**Score**: [X] (CRITICAL: X, HIGH: X, MEDIUM: X, LOW: X)
+### Fix before clients depend on it
+1. <location> — <what goes wrong, concretely>. Fix: <snippet or shape>. (AIP-NNN)
 
-### Critical Issues
-- [ ] C1: ETags — [status]
-- [ ] C2: Idempotency — [status]
-- [ ] C3: PATCH vs PUT — [status]
-- [ ] C4: State transitions — [status]
-- [ ] C5: BFF boundaries — [status]
+### Should fix
+...
 
-### High Issues
-- [ ] H1-H5: [findings]
+### Can add later
+...
 
-### Medium Issues
-- [ ] M1-M5: [findings]
-
-### Recommendations
-1. [Highest priority fix]
-2. [Next priority]
-3. [...]
-
-### AIP References Cited
-- AIP-XXX: [reason]
+### Already right
+<one or two lines>
 ```

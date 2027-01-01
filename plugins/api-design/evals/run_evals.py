@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Run the api-review evals through `claude -p` and record results.
+
+Each run happens in a fresh scratch directory that holds only the eval's
+input files. `--setting-sources project` plus a directory with no project
+settings keeps the user's installed plugins (including any installed copy
+of api-design) out of the run, so a config sees only the plugin passed via
+--plugin-dir.
+
+Layout written (the skill-creator's aggregate_benchmark.py and
+generate_review.py read it):
+
+  <workspace>/iteration-<N>/<model>/eval-<id>-<name>/eval_metadata.json
+  <workspace>/iteration-<N>/<model>/eval-<id>-<name>/<config>/run-<k>/
+      outputs/response.md   final answer
+      transcript.jsonl      raw stream-json
+      transcript.md         prompt, tool calls, answer
+      timing.json           duration and tokens
+      run.json              skill_triggered, tool counts, exit code
+
+Usage:
+  run_evals.py --workspace DIR --iteration 1 \
+      --config no_skill= --config old_skill=/path/to/old-plugin \
+      --models claude-opus-5-6,claude-sonnet-5-6 --reps 2 --parallel 8
+"""
+
+import argparse
+import concurrent.futures as cf
+import json
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+EVALS_DIR = Path(__file__).resolve().parent
+TOOLS = "Read,Glob,Grep,Skill"
+SKILL_NAME = "api-review"
+
+
+def short_model(model: str) -> str:
+    return model.replace("claude-", "").split("-")[0]
+
+
+def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
+    ev, model, config, plugin, rep = job
+    eval_dir = workspace / f"iteration-{iteration}" / short_model(model) / f"eval-{ev['id']:02d}-{ev['name']}"
+    run_dir = eval_dir / config / f"run-{rep}"
+    if (run_dir / "run.json").exists():
+        return json.loads((run_dir / "run.json").read_text())
+    (run_dir / "outputs").mkdir(parents=True, exist_ok=True)
+    meta = {"eval_id": ev["id"], "eval_name": ev["name"], "prompt": ev["prompt"], "assertions": ev.get("assertions", [])}
+    (eval_dir / "eval_metadata.json").write_text(json.dumps(meta, indent=2))
+
+    cwd = Path(tempfile.mkdtemp(prefix=f"apireview-{ev['id']}-"))
+    for f in ev.get("files", []):
+        shutil.copy(EVALS_DIR / f, cwd / Path(f).name)
+
+    cmd = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
+           "--no-session-persistence", "--tools", TOOLS, "--output-format", "stream-json", "--verbose"]
+    if plugin:
+        # --add-dir lets the run read the skill's reference files. Without it,
+        # -p mode denies reads outside the run's cwd, which an interactive user
+        # would have approved, and the run answers from SKILL.md alone.
+        # --add-dir is variadic, so it must be followed by another flag, not the prompt.
+        cmd[2:2] = ["--add-dir", plugin, "--plugin-dir", plugin]
+    cmd.append(ev["prompt"])
+
+    start = time.time()
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        out, code = proc.stdout, proc.returncode
+        err = proc.stderr
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        code, err = -9, "timeout"
+    elapsed = time.time() - start
+    (run_dir / "transcript.jsonl").write_text(out)
+
+    events = []
+    for line in out.splitlines():
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+
+    tool_counts, skill_triggered, md = {}, False, [f"## Prompt\n\n{ev['prompt']}\n"]
+    result = {}
+    for e in events:
+        if e.get("type") == "assistant":
+            for block in e.get("message", {}).get("content", []):
+                if block.get("type") == "tool_use":
+                    name = block.get("name")
+                    tool_counts[name] = tool_counts.get(name, 0) + 1
+                    inp = block.get("input", {})
+                    if name == "Skill" and SKILL_NAME in json.dumps(inp):
+                        skill_triggered = True
+                    md.append(f"- tool_use `{name}`: `{json.dumps(inp)[:300]}`")
+        elif e.get("type") == "result":
+            result = e
+
+    answer = result.get("result", "") or ""
+    (run_dir / "outputs" / "response.md").write_text(answer)
+    md.append(f"\n## Final answer\n\n{answer}\n")
+    (run_dir / "transcript.md").write_text("\n".join(md))
+
+    usage = result.get("usage", {}) or {}
+    total_tokens = sum(usage.get(k, 0) or 0 for k in
+                       ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    timing = {
+        "total_tokens": total_tokens,
+        "output_tokens": usage.get("output_tokens", 0),
+        "duration_ms": result.get("duration_ms", int(elapsed * 1000)),
+        "total_duration_seconds": round(result.get("duration_ms", elapsed * 1000) / 1000, 1),
+        "cost_usd": result.get("total_cost_usd"),
+        "num_turns": result.get("num_turns"),
+    }
+    (run_dir / "timing.json").write_text(json.dumps(timing, indent=2))
+    info = {"eval": ev["name"], "model": model, "config": config, "rep": rep, "exit_code": code,
+            "skill_triggered": skill_triggered, "tool_counts": tool_counts,
+            "answer_chars": len(answer), "stderr_tail": (err or "")[-500:]}
+    (run_dir / "run.json").write_text(json.dumps(info, indent=2))
+    shutil.rmtree(cwd, ignore_errors=True)
+    return info
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--workspace", required=True, type=Path)
+    ap.add_argument("--iteration", required=True, type=int)
+    ap.add_argument("--config", action="append", required=True, help="name=plugin_dir (empty for no plugin)")
+    ap.add_argument("--models", default="claude-opus-5-6,claude-sonnet-5-6")
+    ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--evals", default="", help="comma-separated eval ids (default all)")
+    ap.add_argument("--parallel", type=int, default=8)
+    ap.add_argument("--timeout", type=int, default=1200)
+    a = ap.parse_args()
+
+    evals = json.loads((EVALS_DIR / "evals.json").read_text())["evals"]
+    if a.evals:
+        keep = {int(x) for x in a.evals.split(",")}
+        evals = [e for e in evals if e["id"] in keep]
+    configs = [c.split("=", 1) for c in a.config]
+    jobs = [(ev, m, name, plugin, rep)
+            for rep in range(1, a.reps + 1)
+            for ev in evals
+            for m in a.models.split(",")
+            for name, plugin in configs]
+    print(f"{len(jobs)} runs, parallel={a.parallel}", flush=True)
+    with cf.ThreadPoolExecutor(a.parallel) as pool:
+        futs = {pool.submit(run_one, j, a.workspace, a.iteration, a.timeout): j for j in jobs}
+        for i, f in enumerate(cf.as_completed(futs), 1):
+            try:
+                r = f.result()
+                print(f"[{i}/{len(jobs)}] {r['model']} {r['config']} {r['eval']} rep{r['rep']} "
+                      f"exit={r['exit_code']} skill={r['skill_triggered']} chars={r['answer_chars']}", flush=True)
+            except Exception as ex:  # keep going; a rerun resumes missing runs
+                j = futs[f]
+                print(f"[{i}/{len(jobs)}] ERROR {j[1]} {j[2]} {j[0]['name']} rep{j[4]}: {ex}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

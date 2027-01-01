@@ -1,128 +1,107 @@
-# Cross-Collection Reads and Partial Failures
+# Reading Across Collections and Unreachable Resources
 
-References: [AIP-159](https://google.aip.dev/159), [AIP-217](https://google.aip.dev/217)
+Sources: [AIP-159: Reading across collections](https://google.aip.dev/159), [AIP-217: Unreachable resources](https://google.aip.dev/217)
 
-## Reading Across Collections (AIP-159)
+Related: List (AIP-132), filtering (AIP-160), field behavior `UNORDERED_LIST` (AIP-203), resource names (AIP-122), BatchGet atomicity (AIP-231, see `batch-methods.md`).
 
-Allow users to retrieve resources across multiple parent collections using `-` as a
-wildcard:
+## Reading across collections (AIP-159)
 
-```
-GET /v1/publishers/-/books?filter=rating>4
-```
+APIs **may** let users pass `-` as a wildcard collection ID in a List: `GET /v1/publishers/-/books?filter=...`.
 
-This returns books from all publishers matching the filter.
+- The URI pattern **must** still use `*` and accept a real collection ID. It **must not** hard-code `-`.
+- The method **must** explicitly document that `-` is supported.
+- Returned resources **must** use canonical names with the real parent IDs, never `-`.
+- List across collections **may** be supported even if child IDs are not unique across parents. Get across collections **must not** be supported if child IDs could collide.
+- Cross-parent requests **should not** support `order_by`. If they do, the field **must** document that ordering is best effort.
+- If listing across collections can partially fail because a parent is unreachable (e.g. listing across locations), the method **must** follow AIP-217.
 
-### Rules
+### Unique resource lookup (AIP-159)
 
-- URI pattern still uses `*` — never hard-code `-`
-- **Must** explicitly document that wildcard is supported
-- Response uses **canonical** resource names (actual parent IDs, not `-`)
-- List across collections: allowed regardless of child ID uniqueness
-- Get across collections: only if child IDs are unique across parents
-- `order_by` **should not** be supported on cross-parent requests (or document as best-effort)
+- APIs **may** allow `GET /v1/publishers/-/books/{book}` when the book ID is unique across parents.
+- Same rules: the pattern uses `*`, not a hard-coded `-` (must). The behavior is documented (must). The response name is canonical (must), e.g. `publishers/123/books/456`, not `publishers/-/books/456`.
+- The resource ID **must** be unique "within parent collections" (AIP-159's wording). In practice that means no two parents may hold the same child ID.
 
-### Unique Resource Lookup
+## Unreachable resources (AIP-217)
 
-If child IDs are unique across parents, support Get with wildcard:
-
-```
-GET /v1/publishers/-/books/978-0-13-468599-1
-→ returns publishers/penguin/books/978-0-13-468599-1
-```
-
-The response uses the canonical name with the actual parent, not `-`.
-
-## Partial Failures / Unreachable Resources (AIP-217)
-
-When listing across collections, some parents may be temporarily unreachable (e.g., a
-region is down). The API should return available data while indicating what's missing.
-
-### Response Pattern
+If a read method can partially fail because some resources are temporarily unreachable, the response **must** include a field to say so:
 
 ```proto
 message ListBooksResponse {
   repeated Book books = 1;
   string next_page_token = 2;
-
-  // Resources or collections that could not be reached.
-  repeated string unreachable = 3 [
-    (google.api.field_behavior) = UNORDERED_LIST
-  ];
+  repeated string unreachable = 3 [(google.api.field_behavior) = UNORDERED_LIST];
 }
 ```
 
-### Rules
+- The field **must** be `repeated string` and **should** be named `unreachable`.
+- Entries **must** be the names of the unreachable resources, or of what blocked access (e.g. the location, if a whole location is down).
+- Entries **must** be *service-relative* names (`shelves/scifi1/books/starwars4`). They **must not** be full resource names (`//library.googleapis.com/...`), URIs, parent-relative names or bare IDs.
+- The response **must not** give any other information about why something was unreachable. No per-entry error reasons.
+- The service **must** let the user make a more specific request that returns a detailed error (e.g. Get or List aimed at the unreachable parent). It **must** also let the user repeat the original call with more restrictive parameters.
+- Entries **may** be heterogeneous (locations mixed with individual resources). The field comment **should** list what kinds of names can appear and say the list might grow.
+- The list **must** be unordered and **must** be annotated `UNORDERED_LIST` (AIP-203).
+- If one unreachable parent means no data can be returned at all (e.g. a List of a single publisher that is down), the service **must** fail the whole request with an error.
 
-- `unreachable` **must** be `repeated string` containing service-relative resource names
-- Names are **not** full resource names or URIs — just the resource path
-- **Must not** provide error reasons for individual unreachable entries
-- The list **must** be unordered (`UNORDERED_LIST` annotation)
-- May be heterogeneous (locations and specific resources mixed)
-- Reported per page, not accumulated to the end of pagination
+### Pagination (AIP-217, changed 2024-07-26)
 
-### When Single Parent Is Unreachable
+For each page, if the service finds unreachable resources, it **must**:
 
-If a request targets a single parent and that parent is unreachable, **fail the entire
-request** with an error. The `unreachable` pattern is only for cross-collection queries
-where partial results are meaningful.
+- Put them in that page's `unreachable`, scoped as appropriately as possible (zone vs. whole region). They **must** be included regardless of restrictive paging parameters such as `order_by`.
+- On a later page, include previously unreachable results that have recovered, if the paging parameters (including documented default ordering) allow it. If an identical request is repeated after recovery, those results **must** be returned within the paging constraints.
+- Cap the number of entries per response at a documented maximum (**must** be documented on the `unreachable` field), independent of `page_size`, after up-scoping names.
+- Existing APIs **may** keep their older pagination behavior if changing it would be incompatible (AIP-180). They **must** document that behavior on the field.
 
-### Pagination with Unreachable Resources
+### Adopting partial success in an existing API (AIP-217, added 2024-07-19)
 
-- Include `unreachable` on every page where it's relevant
-- If a previously unreachable resource becomes available on a later page, include it
-  (if paging parameters allow)
-- Document the maximum number of unreachable entries per response
+This applies when an existing method currently fails if anything is unreachable. To move to the `unreachable` pattern it **must**:
 
-### Adopting Partial Success (Brownfield)
+- Keep the failing behavior as the default.
+- Add `bool return_partial_success` to the request and the standard `repeated string unreachable` to the response, **both in the same change**.
+- When `return_partial_success = true`, populate `unreachable` as described above (must).
+- If `return_partial_success = true` is sent on a request scoped beyond what the API can report (e.g. a single-parent request when partial success is only supported across collections), the API **should** return `INVALID_ARGUMENT` with details. The supported granularity **must** be documented on the `return_partial_success` field.
 
-For existing APIs that currently fail entirely when any parent is unreachable:
+For a new method, AIP-217 only requires the `unreachable` field. The opt-in flag is mandated for the brownfield case.
 
-1. Add `bool return_partial_success` to the request message
-2. Add `repeated string unreachable` to the response message
-3. Both fields **must** be added simultaneously
-4. Default behavior (no `return_partial_success`) **must** retain the old fail behavior
-
-```proto
-message ListBooksRequest {
-  string parent = 1 [...];
-  int32 page_size = 2;
-  string page_token = 3;
-
-  // If true, return available resources and list unreachable ones
-  // instead of failing the entire request.
-  bool return_partial_success = 4;
-}
-```
-
-## REST Examples
+## HTTP/REST translation
 
 ```
-# All books across all publishers
-GET /v1/publishers/-/books
-
-# All books across all publishers, with partial success
-GET /v1/publishers/-/books?returnPartialSuccess=true
-
-# Get a specific book without knowing the publisher
-GET /v1/publishers/-/books/isbn-123
-
-# Response includes unreachable publishers
-{
-  "books": [...],
-  "nextPageToken": "...",
-  "unreachable": [
-    "publishers/offline-press"
-  ]
-}
+GET /v1/projects/p1/locations/-/instances?pageSize=50&returnPartialSuccess=true
+200 { "instances": [...], "nextPageToken": "…",
+      "unreachable": ["projects/p1/locations/us-east1"] }
 ```
 
-## Review Checklist
+- `-` is a literal path segment. The server must route it through the same `{parent=projects/*/locations/*}` template, not a separate endpoint. (follows from AIP-159's "must not hard-code `-`")
+- A partial page is `200 OK`. Clients must check `unreachable` before treating the page as complete. (general practice, not an AIP rule)
+- For an all-unreachable single-parent request, AIP-217 requires an error but does not name the code. `UNAVAILABLE` (HTTP 503) is the usual choice for a temporarily unreachable backend. (general practice, not an AIP rule)
+- Contrast: BatchGet across locations **must** fail if any location is down (AIP-231). Only List-style reads use `unreachable`.
 
-- [ ] Cross-collection List uses `-` wildcard, documented explicitly (AIP-159)
-- [ ] Response uses canonical resource names, not `-` (AIP-159)
-- [ ] Cross-collection Get only supported if child IDs are unique (AIP-159)
-- [ ] `order_by` not supported on cross-parent requests (or documented as best-effort) (AIP-159)
-- [ ] Partial failures include `unreachable` field with service-relative names (AIP-217)
-- [ ] Single unreachable parent fails the request, not partial success (AIP-217)
-- [ ] Brownfield adoption uses `return_partial_success` opt-in (AIP-217)
+## Recent changes
+
+- **2024-07-29**: AIP-217 reformatted. Made the entry format explicit: service-relative names only.
+- **2024-07-26**: AIP-217 pagination rewritten. Earlier guidance treated `unreachable` entries like paged results, so users had to page to the end to see them. Now they are reported on every page where they occur, alongside results.
+- **2024-07-19**: AIP-217 added brownfield adoption (`return_partial_success`, added together with `unreachable`; default unchanged).
+- (2026-06-10, AIP-217: typo fix only, no rule change.)
+
+## Review checklist
+
+- **Breaks clients or hides data loss**
+  - Cross-collection List can silently omit a down location (no `unreachable`). Clients believe the list is complete (must include the field).
+  - An existing method switches to partial results by default (must keep failing by default; opt in via `return_partial_success`).
+  - `unreachable` added without `return_partial_success`, or the reverse (must be added together).
+  - Responses echo `-` in resource names instead of canonical parents (must be canonical). Clients cannot act on the returned names.
+  - Get with `-` on IDs that are not globally unique (must not). The result is ambiguous.
+  - Single-parent request where the parent is down returns an empty `200` (must be an error).
+- **Convention / polish**
+  - `unreachable` entries are full names, URIs or bare IDs (must be service-relative).
+  - Per-entry error details (must not). Point users to a targeted Get/List instead.
+  - `unreachable` lacks `UNORDERED_LIST`, or has no documented maximum or entry kinds.
+  - `order_by` on cross-parent List without a "best effort" note (should not support; must document if supported).
+  - `-` support not documented on the method (must).
+
+## Common mistakes
+
+- Saying `unreachable` is reported only at the end of pagination. That was the pre-2024-07-26 model. It is now per page.
+- Adding reason codes to `unreachable` ("helpful"). AIP-217 forbids any extra information in the response.
+- Applying the `unreachable` pattern to BatchGet. AIP-231 requires atomic failure.
+- Claiming `return_partial_success` is required on every method with `unreachable`. It is required for brownfield adoption.
+- Treating `-` in the URI template (`publishers/-/books`) as correct. The template keeps `*`. `-` is a runtime value.

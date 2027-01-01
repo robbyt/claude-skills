@@ -1,0 +1,66 @@
+diff --git a/proto/acme/identity/v1/user.proto b/proto/acme/identity/v1/user.proto
+--- a/proto/acme/identity/v1/user.proto
++++ b/proto/acme/identity/v1/user.proto
+@@ -1,48 +1,58 @@
+ syntax = "proto3";
+
+ package acme.identity.v1;
+
+ import "google/api/field_behavior.proto";
+ import "google/api/resource.proto";
+
+ service UserService {
+   rpc GetUser(GetUserRequest) returns (User);
+   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+   rpc UpdateUser(UpdateUserRequest) returns (User);
++  // (change A) new method
++  rpc BatchGetUsers(BatchGetUsersRequest) returns (BatchGetUsersResponse);
+ }
+
+ message User {
+   option (google.api.resource) = {
+     type: "identity.acme.com/User"
+-    pattern: "users/{user}"
++    // (change B) users now live under an org
++    pattern: "orgs/{org}/users/{user}"
+   };
+
+   string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+-  string email = 2;
++  // (change C) renamed for clarity, same field number
++  string email_address = 2;
+-  string display_name = 3;
++  // (change D) moved to a new field number to group profile fields together
++  string display_name = 7;
+-  int32 age = 4;
++  // (change E) widen to 64-bit
++  int64 age = 4;
+-  string phone = 5 [(google.api.field_behavior) = OPTIONAL];
++  // (change F) phone is now mandatory for MFA
++  string phone = 5 [(google.api.field_behavior) = REQUIRED];
+   Role role = 6;
++  // (change G) new optional field
++  string nickname = 8 [(google.api.field_behavior) = OPTIONAL];
+ }
+
+ enum Role {
+   ROLE_UNSPECIFIED = 0;
+   ROLE_ADMIN = 1;
+   ROLE_MEMBER = 2;
+-  ROLE_GUEST = 3;
++  // (change H) guests are being retired; removed the value
+ }
+
+ message ListUsersRequest {
+   string parent = 1;
+-  // Defaults to 50 if unset.
++  // (change I) Defaults to 10 if unset (was 50) to reduce load.
+   int32 page_size = 2;
+   string page_token = 3;
+ }
+
++// (change J) comment-only edit: clarified that results are sorted by name.
+ message ListUsersResponse {
+   repeated User users = 1;
+   string next_page_token = 2;
+ }

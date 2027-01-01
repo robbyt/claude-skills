@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package acme.publishing.v1;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+service BookService {
+  rpc GetBook(GetBookRequest) returns (Book) {
+    option (google.api.http) = { get: "/v1/{name=publishers/*/books/*}" };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Complex catalog search; the query object is too large for a URL.
+  rpc SearchBooks(SearchBooksRequest) returns (SearchBooksResponse) {
+    option (google.api.http) = {
+      post: "/v1/{parent=publishers/*}/books:search"
+      body: "*"
+    };
+  }
+
+  // Clients should send update_mask "*" so the whole book is saved at once.
+  rpc UpdateBook(UpdateBookRequest) returns (Book) {
+    option (google.api.http) = {
+      patch: "/v1/{book.name=publishers/*/books/*}"
+      body: "book"
+    };
+    option (google.api.method_signature) = "book,update_mask";
+  }
+
+  // Soft delete: the book can be restored for 30 days.
+  rpc DeleteBook(DeleteBookRequest) returns (Book) {
+    option (google.api.http) = { delete: "/v1/{name=publishers/*/books/*}" };
+    option (google.api.method_signature) = "name";
+  }
+
+  // Permanently deletes a book now (legal takedowns).
+  rpc ExpungeBook(ExpungeBookRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      post: "/v1/{name=publishers/*/books/*}:expunge"
+      body: "*"
+    };
+    option (google.api.method_signature) = "name";
+  }
+}
+
+message Book {
+  option (google.api.resource) = {
+    type: "publishing.acme.com/Book"
+    pattern: "publishers/{publisher}/books/{book}"
+    singular: "book"
+    plural: "books"
+  };
+
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string title = 2 [(google.api.field_behavior) = REQUIRED];
+  BookFormat format = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // Free-form labels. Clients may update a single label with an update_mask
+  // path like "labels.env".
+  map<string, string> labels = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // Full text of every chapter. Often several MB.
+  repeated string chapters = 5 [(google.api.field_behavior) = OPTIONAL];
+
+  google.protobuf.Timestamp create_time = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp delete_time = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When a soft-deleted book is permanently removed.
+  google.protobuf.Timestamp expire_time = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  string etag = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+enum BookFormat {
+  BOOK_FORMAT_UNSPECIFIED = 0;
+  HARDCOVER = 1;
+  PAPERBACK = 2;
+  EBOOK = 3;
+}
+
+message GetBookRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { type: "publishing.acme.com/Book" }
+  ];
+  // Lets mobile clients skip `chapters`.
+  google.protobuf.FieldMask read_mask = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message SearchBooksRequest {
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { child_type: "publishing.acme.com/Book" }
+  ];
+  string query = 2 [(google.api.field_behavior) = REQUIRED];
+  int32 page_size = 3 [(google.api.field_behavior) = OPTIONAL];
+  string page_token = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message SearchBooksResponse {
+  repeated Book books = 1;
+  string next_page_token = 2;
+}
+
+message UpdateBookRequest {
+  Book book = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message DeleteBookRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { type: "publishing.acme.com/Book" }
+  ];
+  string etag = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message ExpungeBookRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { type: "publishing.acme.com/Book" }
+  ];
+}

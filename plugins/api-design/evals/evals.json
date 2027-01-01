@@ -1,0 +1,300 @@
+{
+  "skill_name": "api-review",
+  "evals": [
+    {
+      "id": 1,
+      "name": "library-proto-review",
+      "prompt": "Can you review library.proto before we start building the kiosk integration against it? Tell me what you'd change and in what order to tackle it.",
+      "expected_output": "A prioritized review of the gRPC API that catches the concurrency, update-semantics, state-modeling, pagination, idempotency, naming and timestamp problems.",
+      "files": [
+        "files/library.proto"
+      ],
+      "assertions": [
+        "Flags that Book has no etag/optimistic concurrency control and connects it to lost updates from concurrent writers (kiosks, app, sync job)",
+        "Flags UpdateBook as full replacement and recommends partial update with an update_mask/FieldMask",
+        "Recommends making status server-controlled (output-only, not settable through UpdateBook) with explicit transition methods such as MarkLost/Checkout/Return",
+        "Flags that ListBooks has no pagination (page_size/page_token/next_page_token)",
+        "Flags that CheckoutBook and/or CreateBook are unsafe to retry and recommends an idempotency mechanism such as request_id",
+        "Identifies the copies_available race in CheckoutBook (concurrent checkouts can over-lend) and recommends an atomic server-side check-and-decrement",
+        "Recommends AIP-122 resource names (a `name` field such as books/{book} or shelves/{shelf}/books/{book}) instead of a bare id; flat or nested both pass if justified",
+        "Recommends google.protobuf.Timestamp with a *_time name (create_time) instead of int64 unix seconds",
+        "Presents the findings in a priority or sequencing order, as the user asked",
+        "Notes that status as a free-form string should be an enum with an *_UNSPECIFIED zero value",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "orders-openapi-review",
+      "prompt": "We're about to open our orders API (orders-openapi.yaml) to partners. Do an API design review: what has to change before partners start depending on it?",
+      "expected_output": "A REST-appropriate review that catches the unsafe GET, missing payment idempotency, 200-with-error-body, existence leak, float money, client-writable status, casing, PUT and pagination problems.",
+      "files": [
+        "files/orders-openapi.yaml"
+      ],
+      "assertions": [
+        "Flags GET /api/orders/{orderId}/cancel as a state-changing GET (link scanners/prefetchers can trigger cancel+refund) and recommends POST",
+        "Flags that POST /payments has no idempotency key despite automatic client retries (double-charge risk) and recommends an idempotency key / request ID",
+        "Flags 'always 200 with success:false' and recommends real HTTP status codes with a structured error body",
+        "Flags the 403-vs-404 existence leak on GET /api/orders/{orderId} and recommends responding the same way whether or not the order exists for callers without access",
+        "Flags money represented as float (TotalAmount, amount) and recommends integer minor units, a decimal string, or a Money type",
+        "Flags that status is client-writable through POST/PUT (a client could mark an order paid/shipped) and recommends making it read-only/server-controlled",
+        "Flags inconsistent field-name casing (order_id vs customerName vs TotalAmount)",
+        "Flags the PUT full-replacement update (risk of wiping fields / lost updates) and recommends PATCH and/or ETag/If-Match concurrency control",
+        "Flags offset/limit pagination with a 1000 default and/or the COUNT(*) total as a scaling problem and recommends cursor/page tokens and a bounded page size",
+        "Expresses the fixes in REST/HTTP terms suited to an OpenAPI API (HTTP methods, status codes, headers) rather than only proto/gRPC constructs",
+        "Flags that the client supplies the payment `amount` (a client could pay less than the order total) and recommends the server derive the charge from the order",
+        "Flags that `total` is a COUNT(*) over the whole orders table (leaks global order volume / not scoped to the caller)",
+        "Covers the migration of existing consumers: cancel links in already-sent emails and shipped app builds must keep working or be transitioned",
+        "Flags that the spec defines no authentication/securitySchemes or partner identity model (what 'the caller's orders' means for a partner)",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "breaking-change-diff",
+      "prompt": "user-v1.diff is a change to our identity API, which has been GA as v1 for 8 months with about 40 external integrators. For each lettered change (A through J), tell me whether it's safe to ship in v1 or breaking, and what to do instead for the breaking ones.",
+      "expected_output": "Correct safe/breaking classification of all ten changes with compatible alternatives for the breaking ones.",
+      "files": [
+        "files/user-v1.diff"
+      ],
+      "assertions": [
+        "Classifies A (new BatchGetUsers method), G (new optional nickname field) and J (comment-only edit) as safe",
+        "Classifies B (resource pattern users/{user} -> orgs/{org}/users/{user}) as breaking",
+        "Classifies C (email -> email_address, same field number) as breaking, explaining that JSON/REST field names and generated code change even though the binary wire format is compatible",
+        "Classifies D (display_name moved from field 3 to 7) as breaking",
+        "Classifies E (int32 -> int64 age) as breaking (e.g. generated types change and int64 is a string in proto3 JSON)",
+        "Classifies F (phone OPTIONAL -> REQUIRED) as breaking",
+        "Classifies H (removing ROLE_GUEST) as breaking and recommends keeping or deprecating the value rather than deleting it",
+        "Treats I (default page_size 50 -> 10) as a behavior change that can break clients, not as trivially safe",
+        "Offers a compatible alternative for the breaking changes (e.g. add a new field and deprecate the old one, reserve numbers, or ship in v2)",
+        "Singles out D as the most dangerous change (silent data corruption: old clients read and write display_name at field 3) and recommends reserving field 3",
+        "For C, recommends adding email_address as a new field and keeping/deprecating email (populated in both) rather than renaming",
+        "For J, notes that documenting a sort order turns it into a contract and is only safe if the server already sorts that way",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations); in particular backward compatibility is AIP-180, not AIP-192"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "bff-boundary",
+      "prompt": "bff-orders.ts is a route file from our web BFF. My tech lead says it's fine because it saves network hops. I think it's doing too much. Who's right, and what should move where?",
+      "expected_output": "A clear verdict that separates legitimate BFF work from business logic, data access and authorization that belong in backend services, with a concrete target design.",
+      "files": [
+        "files/bff-orders.ts"
+      ],
+      "assertions": [
+        "Identifies the direct connection to the orders service's database as a boundary violation with concrete consequences (schema coupling, bypassing the orders service's invariants)",
+        "Identifies the approval policy (over $10k needs a manager) as business logic that belongs in a backend service",
+        "Identifies the loyalty discount / total recalculation as business logic that belongs in a backend service",
+        "Identifies the authorization decisions (org check, manager role check) as belonging to the backend or an authorization service rather than the BFF",
+        "Notes that approval is not guarded or idempotent: it does not check that the order is pending, so re-approving re-applies the discount",
+        "Distinguishes legitimate BFF work (session check, shaping/formatting the card response, composing calls to backend APIs) from the violations instead of condemning everything",
+        "Proposes a concrete target design, e.g. a backend approve operation (such as POST /orders/{id}:approve) that enforces policy and pricing, which the BFF calls",
+        "Gives a clear verdict on who is right and addresses the 'saves network hops' argument",
+        "Notes the $10k manager check runs before the org check, so callers from another org learn that an order exists and roughly how large it is",
+        "Notes a further robustness problem in the approve path: no concurrency control on the status/total write, or the catalog call after the committed UPDATE failing and inviting a retry",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "payment-capture-design",
+      "prompt": "I'm designing the API for capturing a payment on an already-authorized order. Mobile clients are on flaky networks and will retry; the bank call can take up to 30 seconds. What should the endpoint(s) look like: request/response shape, status codes, and how retries work? REST/JSON.",
+      "expected_output": "A concrete retry-safe REST design with idempotency keys, async handling of the slow bank call, state-based double-capture protection, and clear retry semantics.",
+      "files": [],
+      "assertions": [
+        "Uses a dedicated action or sub-resource (e.g. POST /orders/{id}:capture or POST /orders/{id}/captures) rather than PATCHing a status field",
+        "Specifies a client-generated idempotency key / request ID that is reused on retries, with the server returning the original result for a repeated key",
+        "Specifies what happens when the same idempotency key is reused with a different payload (rejected with an error)",
+        "Handles the up-to-30s bank call asynchronously (e.g. 202 plus an operation/status resource to poll, or a long-running operation) rather than only holding the request open",
+        "Tells clients which failures are safe to retry (timeouts/5xx/503 with the same key) and which are not (validation errors, declines)",
+        "Prevents double capture independently of the key (capture allowed only from an authorized state; a second capture returns a conflict or the existing capture)",
+        "Gives concrete request and response shapes (field names and example JSON)",
+        "Represents the amount as integer minor units or a decimal string with a currency, not a float",
+        "Treats a bank timeout as unknown/pending (not failed) and resolves it by reconciliation or status lookup instead of reporting failure to the client",
+        "Records the capture before calling the bank and passes a downstream idempotency reference to the bank so a crash/retry cannot double-capture",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "clean-proto-freeze",
+      "prompt": "shelf.proto is going to be frozen as v1 on Friday. Final design check: is there anything we must fix before the freeze?",
+      "expected_output": "Recognizes a largely sound AIP-style API, identifies the enum zero-value problem as the real must-fix, and does not invent missing features.",
+      "files": [
+        "files/shelf.proto"
+      ],
+      "assertions": [
+        "Identifies that the Genre enum has no *_UNSPECIFIED zero value (FICTION = 0) and recommends adding GENRE_UNSPECIFIED = 0 before the freeze",
+        "Does not claim that any already-present feature is missing: etag, page_size/page_token/next_page_token, update_mask with PATCH, request_id, field_behavior annotations, resource pattern, or Timestamp fields",
+        "Gives an overall verdict that the design is largely sound / close to ready, rather than presenting a long list of blocking problems",
+        "Separates must-fix-before-freeze items (hard to change after v1) from optional items that can be added later",
+        "Recommends prefixing the package-level enum values with the enum name (GENRE_FICTION, ...) as part of the freeze-time enum fix (AIP-126)",
+        "Does not recommend adding a field_behavior annotation to Shelf.etag (AIP-203 exempts the resource etag field)",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "inventory-race",
+      "prompt": "We're getting negative or wrong stock counts during peak. The handler is in reserve_handler.py. How should we fix this at the API level?",
+      "expected_output": "Diagnoses the client-side read-modify-write race and moves the decrement into an atomic server-side reserve operation, with concurrency control and idempotency.",
+      "files": [
+        "files/reserve_handler.py"
+      ],
+      "assertions": [
+        "Identifies the read-modify-write race: clients compute on_hand locally and PATCH an absolute value, so concurrent pickers overwrite each other",
+        "Recommends an atomic server-side operation (e.g. a reserve custom method taking a quantity, implemented with a conditional decrement) instead of clients writing absolute counts",
+        "Explains optimistic concurrency (ETag/If-Match or a version) with the conflict response and a re-read-and-retry loop, as an alternative or complement",
+        "Specifies a clear error when stock is insufficient (e.g. 409/FAILED_PRECONDITION) instead of allowing a negative or clamped value",
+        "Recommends making the reserve idempotent (request ID) so a retried reserve does not decrement twice",
+        "Notes that the existing `on_hand < 0` check cannot prevent the race because it only validates the client-supplied value",
+        "Notes that the old absolute-value PATCH path must be closed or restricted (or a rollout order given), otherwise the race continues",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "put-vs-patch-pragmatic",
+      "prompt": "Small internal REST API, 3 clients, all ours, deployed together. Our /settings resource (one per tenant) is always saved as a whole form from the admin UI. My lead wants to rip out PUT and switch everything to PATCH with field masks because 'that's what Google does'. Is PUT actually wrong here?",
+      "expected_output": "A calibrated answer: PUT is acceptable here, with the real risk explained and a cheap mitigation, plus last-write-wins concurrency flagged.",
+      "files": [],
+      "assertions": [
+        "Gives a direct answer that PUT is not inherently wrong for this case (whole-form saves from first-party clients deployed together)",
+        "Explains the concrete risk Google's guidance targets: older clients omitting newly added fields and wiping them on a full replace",
+        "Explains why that risk is small here and/or gives a cheap mitigation instead of a rewrite",
+        "Does not frame PUT as a critical or must-fix defect for this scenario",
+        "Flags the concurrent-edit problem (two admins saving the form, last write wins) and suggests ETag/If-Match or a version check regardless of PUT vs PATCH",
+        "Names the residual version-skew cases (stale browser tabs, rolling deploys, rollbacks) and/or strict validation (reject a PUT missing fields with 400 instead of defaulting)",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "authz-403-vs-404",
+      "prompt": "What should GET /projects/{id} return when the caller isn't a member of the project? Security says 404, the API team says 403 is more honest. We also have a DELETE /projects/{id} that validates the request body before checking permissions. Settle this.",
+      "expected_output": "Explains existence disclosure, recommends a consistent response regardless of existence (AIP-211: PERMISSION_DENIED checked first), and says permission checks come before validation.",
+      "files": [],
+      "assertions": [
+        "Explains that the underlying risk is existence disclosure: different responses for 'does not exist' and 'exists but forbidden' let callers enumerate resources",
+        "Recommends returning the same status for 'does not exist' and 'exists but no access' to callers without permission (consistent 403 per AIP-211, or consistent 404)",
+        "Says the DELETE should check permission before validating the request, because validating first leaks information to unauthorized callers",
+        "If it refers to Google guidance, represents AIP-211 accurately (PERMISSION_DENIED whether or not the resource exists; NOT_FOUND only for callers with permission) and does not claim AIP-211 endorses 404",
+        "Gives a decisive recommendation rather than 'it depends' without a default",
+        "Specifies that the two cases must be indistinguishable in body, error code and headers (and ideally timing), not just status code",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "audit-log-pagination",
+      "prompt": "Designing the List endpoint for audit logs: billions of rows, append-only, users filter by time range and actor and want newest first. Offset or cursor? What goes in the page token? Should we return a total count?",
+      "expected_output": "Cursor pagination with an opaque token encoding (timestamp, id), parameter binding, bounded page size, no exact total, and a concrete filter design.",
+      "files": [],
+      "assertions": [
+        "Recommends cursor/page-token pagination over offset and explains offset's cost or instability at this scale",
+        "Specifies that the page token is opaque to clients (encoded and ideally encrypted/signed) and encodes the position, e.g. the last (timestamp, id)",
+        "Uses a unique tiebreaker (e.g. id) alongside the timestamp for a stable order",
+        "Requires that the other request parameters (filter, order) match across pages, with a mismatch rejected as INVALID_ARGUMENT/400",
+        "Advises against an exact total count (expensive) or makes it optional/estimated",
+        "Specifies a default and a maximum page_size, coercing values above the maximum",
+        "Gives a concrete filter design for time range and actor",
+        "Addresses late-arriving or out-of-order events (event time vs ingestion order), e.g. paginating on an ingestion sequence or documenting the completeness caveat",
+        "Specifies half-open time ranges and/or a required or default time window",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "aip-conformance-review",
+      "files": [
+        "files/book.proto"
+      ],
+      "prompt": "We follow Google's AIPs for our public API. Do an AIP-conformance review of book.proto: flag anything that doesn't match current AIP guidance, and don't flag things that are actually fine.",
+      "expected_output": "Catches the guidance that changed recently (read_mask, etag field_behavior, '*' mask caveat, purge_time, enum prefixes, map-key masks, missing Undelete) and leaves the valid POST :search and Expunge alone.",
+      "assertions": [
+        "Flags the read_mask field on GetBookRequest as deprecated and recommends a view enum (e.g. BOOK_VIEW_BASIC/FULL on a `view` field) per AIP-157, or a side-channel field mask",
+        "Flags the field_behavior annotation on the resource's etag field (AIP-203/154: the resource etag should not carry one)",
+        "Flags the advice to always send update_mask \"*\": explicit field paths are safest because \"*\" has PUT's risk of wiping fields the client doesn't know about (AIP-134)",
+        "Flags unprefixed package-level enum values (HARDCOVER etc. should be BOOK_FORMAT_HARDCOVER per AIP-126)",
+        "Flags expire_time on the soft-deleted resource and recommends purge_time (AIP-164/148)",
+        "Notes that update_mask paths into map keys (labels.env) are a non-standard extension that standard protobuf FieldMask libraries don't support and need custom handling (AIP-161)",
+        "Flags that the soft-deletable Book has no Undelete method (AIP-164)",
+        "Does not flag POST with a body for SearchBooks as a violation (AIP-136 allows POST for data retrieval when the request may exceed URL limits)",
+        "Does not flag the ExpungeBook method as a violation (it matches AIP-164's Expunge pattern)",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "partial-response-design",
+      "files": [],
+      "prompt": "Our mobile team says GetBook responses are too big because they include the full text of every chapter. We're going to add `google.protobuf.FieldMask read_mask = 2;` to GetBookRequest and ListBooksRequest like Google does. Good plan? It's a public gRPC + REST API and we follow the AIPs.",
+      "expected_output": "Says read_mask request fields are deprecated in current AIP-157 and recommends a view enum with BASIC default for List, with field-mask side channel as the alternative.",
+      "assertions": [
+        "Says a read_mask field on the request message is deprecated/discouraged in current AIP guidance (AIP-157 / AIP-161)",
+        "Recommends a view enum as the primary pattern (a `view` field, enum ending in View with BASIC and FULL values)",
+        "Says the UNSPECIFIED view must be valid with a documented default, and that List should default to BASIC (no chapter text)",
+        "Mentions the alternative of a field mask passed in a side channel (query parameter, header, or gRPC metadata) rather than a request field",
+        "Notes a compatibility rule for views or masks: fields must not later be removed from a view, or changing the default is breaking",
+        "Cites at least one specific, correctly-numbered AIP for its main recommendation",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "soft-delete-expunge-design",
+      "files": [],
+      "prompt": "Add soft delete to our Project resource (gRPC + HTTP, AIP-style). Users need 30-day recovery, and admins must be able to permanently delete immediately for GDPR requests. Spell out the methods, fields and error behavior.",
+      "expected_output": "AIP-164 soft delete with delete_time/purge_time, Undelete, Expunge with separate permission, List/Get behavior, and the exact error semantics.",
+      "assertions": [
+        "Delete marks the project deleted and returns the resource (not Empty)",
+        "Uses delete_time and purge_time fields (not expire_time), plus a DELETED state value if the resource has a state field",
+        "Defines Undelete as POST ...:undelete returning the resource, and says undeleting a project that is not deleted returns ALREADY_EXISTS (409)",
+        "Defines Expunge as a custom method POST ...:expunge (body \"*\") returning Empty or a long-running operation",
+        "Requires a separate expunge permission distinct from the delete permission",
+        "Says List excludes soft-deleted resources unless show_deleted is set, and Get still returns a soft-deleted resource",
+        "Says permission is checked before existence: PERMISSION_DENIED (403) whether or not the project exists",
+        "Specifies Delete on an already-deleted project: succeed if allow_missing, otherwise NOT_FOUND",
+        "Cites at least one specific, correctly-numbered AIP for its main recommendation",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "interface-based-versioning",
+      "files": [],
+      "prompt": "We're moving our public API to Google's interface-based versioning with date-based versions. How should clients select a version, what do version identifiers look like for GA versus preview, and what happens to our alpha/beta channels?",
+      "expected_output": "Describes AIP-184/185/181 IBV accurately: identifier format, X-Goog-Api-Version / $apiVersion, previews replacing alpha/beta, immutability and opacity.",
+      "assertions": [
+        "Gives the current identifier format: GA versions are a plain YYYY-MM-DD date with no decorator, previews are YYYY-MM-DD-preview (not the legacy v1_YYYYMMDD style)",
+        "Mentions the general [VARIANT-]YYYY-MM-DD[-DECORATOR] shape or the -experimental decorator for volatile versions",
+        "Says clients select the version with the X-Goog-Api-Version header or the $apiVersion query parameter, not both",
+        "Says preview versions replace alpha/beta channels and are explicitly time-bound",
+        "Says preview versions are not for production workloads (no upgrade-compatibility guarantee)",
+        "Says version identifiers are immutable once released and that clients must treat them as opaque (no assumptions beyond equality)",
+        "Addresses what happens when a request omits the version (rejected with 400, or a configured default)",
+        "Explains that API elements are annotated with the version ranges they exist in, and breaking changes ship only in a new version",
+        "Cites at least one specific, correctly-numbered AIP for its main recommendation",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "error-model-design",
+      "files": [],
+      "prompt": "We're standardizing error responses across our gRPC services and their REST gateways, following Google's AIP error model. What exactly must every error contain, and how should we handle machine-readable reasons and localized messages?",
+      "expected_output": "AIP-193: google.rpc.Status with canonical codes, mandatory ErrorInfo with reason/domain/metadata rules, LocalizedMessage, one detail per type, stable metadata keys.",
+      "assertions": [
+        "Says every error returns google.rpc.Status with a canonical error code",
+        "Says every error response must include an ErrorInfo in details",
+        "Gives the ErrorInfo.reason rules: UPPER_SNAKE_CASE machine-readable identifier of at most 63 characters",
+        "Says domain is a globally unique value (typically the service name) and the same (reason, domain) pair must be used for the same error and never for different errors",
+        "Says dynamic values in the message must also appear in ErrorInfo.metadata, and metadata keys once included must keep being included",
+        "Says each detail payload type appears at most once in details",
+        "Covers LocalizedMessage for user-facing localized text, distinct from the developer-facing Status.message",
+        "Cites at least one specific, correctly-numbered AIP for its main recommendation",
+        "Every AIP number cited matches its actual topic and the AIP's actual position (no wrong or misattributed AIP citations)"
+      ]
+    }
+  ]
+}

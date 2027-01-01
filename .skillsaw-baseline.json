@@ -21,15 +21,6 @@
       "baseline_mode": "ceiling"
     },
     {
-      "fingerprint": "a93dfd2da992b5f8",
-      "rule_id": "context-budget",
-      "file_path": "plugins/api-design/skills/api-review/SKILL.md",
-      "message": "Estimated 3,267 tokens exceeds skill warn limit of 3,000",
-      "severity": "warning",
-      "value": 3267,
-      "baseline_mode": "ceiling"
-    },
-    {
       "fingerprint": "9da2cba7b8a50b48",
       "rule_id": "context-budget",
       "file_path": "plugins/codex/skills/plan-review/SKILL.md",

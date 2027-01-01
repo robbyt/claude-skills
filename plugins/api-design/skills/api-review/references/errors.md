@@ -1,119 +1,130 @@
-# Error Handling
+# Errors
 
-Reference: [AIP-193](https://google.aip.dev/193)
+Sources: [AIP-193: Errors](https://google.aip.dev/193). Code semantics and HTTP mappings come from the `google.rpc.Code` definitions that AIP-193 requires. Retry rules are in `retry-strategy.md` (AIP-194). Authorization ordering is in `authorization.md` (AIP-211).
 
-## Standard Error Codes
+## Core rules (AIP-193)
 
-APIs **must** use standard error codes. These map to HTTP status codes:
+- Services **must** return a `google.rpc.Status` when an error occurs, and **must** use the canonical codes in `google.rpc.Code`.
+- Messages **should** help a reasonably technical user understand and resolve the issue. They **should not** assume the user is an expert in the API, and **must not** assume the user knows anything about the implementation.
+- Messages **should** be brief but actionable. Extra information **should** go in `details`. Further help **should** be a link.
+- `Status.message` is a developer-facing debug message and **should** be in English. Localized text goes in `LocalizedMessage`.
+- **Every error response must include an `ErrorInfo`** in `details`.
+- Each detail type **must** appear at most once: one `BadRequest` and one `PreconditionFailure` together is fine, two `BadRequest`s is not.
+- Services **should** use the standard detail payloads (`google/rpc/error_details.proto`) when feasible.
 
-| gRPC Code | HTTP | When to Use |
-|-----------|------|------------|
-| `OK` | 200 | Success |
-| `INVALID_ARGUMENT` | 400 | Client sent bad data (malformed request, invalid field values) |
-| `FAILED_PRECONDITION` | 400 | Request valid but system not in required state (child resources exist) |
-| `OUT_OF_RANGE` | 400 | Value outside acceptable range (negative page_size) |
-| `UNAUTHENTICATED` | 401 | No valid credentials provided |
-| `PERMISSION_DENIED` | 403 | Valid credentials but insufficient permissions |
-| `NOT_FOUND` | 404 | Resource does not exist |
-| `ABORTED` | 409 | Concurrency conflict (etag mismatch, parallel operation rejected) |
-| `ALREADY_EXISTS` | 409 | Resource with same name already exists |
-| `RESOURCE_EXHAUSTED` | 429 | Quota or rate limit exceeded |
-| `CANCELLED` | 499 | Client cancelled the request |
-| `INTERNAL` | 500 | Unexpected server error |
-| `UNIMPLEMENTED` | 501 | Method not implemented |
-| `UNAVAILABLE` | 503 | Service temporarily unavailable (transient, safe to retry) |
-| `DEADLINE_EXCEEDED` | 504 | Operation took too long |
+### ErrorInfo (AIP-193)
 
-## PERMISSION_DENIED vs NOT_FOUND
+| Field | Rule |
+|---|---|
+| `reason` | **must** be at most 63 chars and match `[A-Z][A-Z0-9_]+[A-Z0-9]` (UPPER_SNAKE_CASE). **Should** be terse but meaningful: `NO_STOCK` is good, `ERROR` and `THE_BOOK_YOU_WANT_IS_NOT_AVAILABLE` are bad. |
+| `domain` | **must** be globally unique, typically the service name (`pubsub.googleapis.com`). |
+| (reason, domain) | The same error **must** always use the same pair. The same pair **must not** be used for logically different errors. "Same" **should** be judged by the action the client would take. |
+| `metadata` keys | **must** be at most 64 chars and match `[a-z][a-zA-Z0-9-_]+` (AIP examples use lowerCamel). Key naming **should** be consistent across reasons in a domain. |
+| `metadata` content | Any request-specific value that appears in `Status.message` or `LocalizedMessage.message` **must** also be in metadata, so clients never parse messages. Other context **may** be added. |
+| `metadata` evolution | New keys **may** be added. A key that has been returned for a (reason, domain) **must** keep being returned, though its value may be empty. |
 
-This is a critical distinction (AIP-193):
+### LocalizedMessage and Help (AIP-193)
 
-1. **Always check permission first**, before checking existence
-2. If user lacks permission: return `PERMISSION_DENIED` (403)
-   - This prevents information leakage about resource existence
-3. If user has permission but resource doesn't exist: return `NOT_FOUND` (404)
+- `LocalizedMessage` **should** be localized to the user's locale where possible. It **may** be used without a requested locale to give a better message when `Status.message` cannot change. It should then use `en-US`. Both `locale` (BCP 47) and `message` **must** be set.
+- If the messages don't give enough context or next steps, a `Help` link **must** be provided. The linked page **must** clearly relate to the error. Link `description` **must** be plain text, and `url` **must** be absolute. For publicly documented services, the linked page **must** be readable without authentication.
 
-```
-User without permission → GET /books/secret → 403 PERMISSION_DENIED
-User with permission    → GET /books/missing → 404 NOT_FOUND
-```
+### Changing messages (AIP-193)
 
-**Never** return `NOT_FOUND` to a user who lacks permission — that reveals the resource
-doesn't exist, which itself may be sensitive information.
+- If an RPC has **always** returned `ErrorInfo`, `Status.message` **may** change over time.
+- Otherwise `Status.message` **must** stay stable, because clients may have parsed it. Add a `LocalizedMessage` instead (**should**).
+- For reviewers: adding `ErrorInfo` now does not make an old message safe to edit. Only "has always returned ErrorInfo" does.
 
-## Error Response Structure
+### Partial errors (AIP-193)
+
+APIs **should not** support partial errors. Where they are unavoidable, as in bulk operations, the method **should** be an LRO with per-item failures in the operation metadata. Each failure **must** still be a `google.rpc.Status`. Returning 200 with an embedded error list goes against this.
+
+### PERMISSION_DENIED vs NOT_FOUND (AIP-193, AIP-211)
+
+If the caller lacks permission on the resource or its parent, the service **must** return `PERMISSION_DENIED` (403), **whether or not the resource exists**. Permission **must** be checked before existence. `NOT_FOUND` (404) is only for callers who have permission. See `authorization.md`.
+
+## Codes and HTTP mapping
+
+HTTP statuses are from `google.rpc.Code`. The guidance on choosing between codes paraphrases the code definitions.
+
+| Code | HTTP | Use when |
+|---|---|---|
+| `INVALID_ARGUMENT` | 400 | The request is bad regardless of system state (malformed, invalid field value). |
+| `FAILED_PRECONDITION` | 400 | The system is not in the required state: children exist on delete (AIP-135), or a state transition is not allowed (AIP-216). The client should not retry until the state changes. |
+| `OUT_OF_RANGE` | 400 | A value is past a valid range that may move, such as reading past the end. |
+| `UNAUTHENTICATED` | 401 | Credentials are missing or invalid. |
+| `PERMISSION_DENIED` | 403 | The caller is authenticated but not authorized. Also used for unauthorized callers when the resource may not exist. |
+| `NOT_FOUND` | 404 | The resource is missing and the caller is authorized to know that. |
+| `ALREADY_EXISTS` | 409 | Create with a duplicate ID (AIP-133). |
+| `ABORTED` | 409 | Concurrency conflict: etag mismatch (AIP-154), or a transaction abort. The client should retry at a higher level (re-read, then re-apply). |
+| `RESOURCE_EXHAUSTED` | 429 | Quota, rate limit, or capacity. |
+| `CANCELLED` | 499 | The client cancelled the request. |
+| `UNIMPLEMENTED` | 501 | The method is not implemented or not supported. |
+| `UNAVAILABLE` | 503 | Transient unavailability. |
+| `DEADLINE_EXCEEDED` | 504 | The deadline expired before the operation completed. |
+| `INTERNAL`, `UNKNOWN`, `DATA_LOSS` | 500 | A server bug or invariant failure, an unknown error, or unrecoverable data loss. |
+
+Choosing between `FAILED_PRECONDITION`, `ABORTED` and `UNAVAILABLE`:
+- `UNAVAILABLE`: retrying the same call may work.
+- `ABORTED`: retry the whole read-modify-write or transaction.
+- `FAILED_PRECONDITION`: do not retry until state is fixed.
+
+Per AIP-194, `UNAVAILABLE` is the only code listed as retryable, and only for safe, non-transactional, unary calls (`RESOURCE_EXHAUSTED` used for something other than quota, that clears quickly, may be retryable). `DEADLINE_EXCEEDED` and `CANCELLED` **should not** be retried: the deadline or cancellation **must** be honored. See `retry-strategy.md`.
+
+## HTTP/JSON representation (AIP-193)
 
 ```json
-{
-  "error": {
-    "code": 409,
-    "message": "The resource has been modified. Re-read and retry.",
-    "status": "ABORTED",
+{ "error": {
+    "code": 429,
+    "message": "Zone 'us-east1-a' lacks capacity. Try a different zone or retry later.",
+    "status": "RESOURCE_EXHAUSTED",
     "details": [
-      {
-        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-        "reason": "ETAG_MISMATCH",
-        "domain": "library.googleapis.com",
-        "metadata": {
-          "resource": "publishers/123/books/456",
-          "currentEtag": "\"def\"",
-          "providedEtag": "\"abc\""
-        }
-      }
-    ]
-  }
-}
+      { "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": "RESOURCE_AVAILABILITY", "domain": "compute.googleapis.com",
+        "metadata": { "zone": "us-east1-a" } } ] } }
 ```
 
-## Error Details
+In the JSON form, `error.code` is the **HTTP status**, not the `google.rpc.Code` number. `status` carries the enum name. Over gRPC, `Status.code` is the enum number (e.g. 5 for NOT_FOUND).
 
-Standard error detail types:
+Differences from plain HTTP conventions (general practice, not AIP rules):
+- RFC 9110 uses **412 Precondition Failed** when an `If-Match` precondition fails. AIP-154 uses `ABORTED` (409) for an etag mismatch. Either is defensible in a plain REST API. Flag it only if the API is inconsistent or claims AIP conformance.
+- RFC 9457 `application/problem+json` is a common alternative envelope. Its `type` URI plays the role of (reason, domain), and extension members play the role of `metadata`. The AIP-193 intent carries over to an API on RFC 9457: give each error a stable machine-readable identifier, and never make clients parse `detail` text.
+- A 401 response should carry `WWW-Authenticate` (RFC 9110).
 
-| Type | Purpose | Example |
-|------|---------|---------|
-| `ErrorInfo` | Machine-readable error reason | `reason: "ETAG_MISMATCH"` |
-| `BadRequest` | Field-level validation errors | `field: "title", description: "too long"` |
-| `PreconditionFailure` | Precondition violations | `type: "TOS", subject: "user/123"` |
-| `RetryInfo` | Retry guidance | `retry_delay: "30s"` |
-| `QuotaFailure` | Quota exceeded details | `subject: "project:123", limit: 100` |
-| `ResourceInfo` | Resource that caused error | `type: "Book", name: "books/456"` |
+## Recent changes
 
-## Error Handling by Method
+- **2023-05-10**: `ErrorInfo` became required on all errors. **2023-05-04**: each detail type at most once. Older guides that treat `ErrorInfo` as optional are out of date.
+- **2023-05-17**: Rules on changing `Status.message` were added.
+- **2024-10-18**: AIP-193 was rewritten for clarity. The current text has reason and metadata-key formats, the (reason, domain) uniqueness rules, the metadata evolution rule, and the `LocalizedMessage` and `Help` requirements. A 2023 changelog entry says "native language", but the current text says `Status.message` **should** be English.
 
-| Method | Common Errors |
-|--------|--------------|
-| Get | PERMISSION_DENIED, NOT_FOUND |
-| List | PERMISSION_DENIED, NOT_FOUND (parent), INVALID_ARGUMENT (bad filter/page) |
-| Create | PERMISSION_DENIED, NOT_FOUND (parent), ALREADY_EXISTS, INVALID_ARGUMENT |
-| Update | PERMISSION_DENIED, NOT_FOUND, ABORTED (etag), INVALID_ARGUMENT |
-| Delete | PERMISSION_DENIED, NOT_FOUND, ABORTED (etag), FAILED_PRECONDITION (children) |
-| Custom | PERMISSION_DENIED, NOT_FOUND, FAILED_PRECONDITION, INVALID_ARGUMENT |
+## Review checklist
 
-## Retryable Errors
+High impact: clients cannot handle the error programmatically, or break when it changes.
+- Errors carry no machine-readable identifier (no `ErrorInfo`, no stable `type`/code string), so clients must parse message text.
+- The same reason is used for different errors, or a reason changes for the same error.
+- Dynamic values (zone, resource name, limit) appear only in the message and not in metadata.
+- A message edit on an RPC that never returned `ErrorInfo`: breaking.
+- Partial failure returned as 200 with an embedded error list. Should be an LRO, or the whole request fails.
+- `NOT_FOUND` returned to unauthorized callers, or existence checked before permission.
+- Etag mismatch returned as 400 or `FAILED_PRECONDITION`. Should be `ABORTED`/409 (AIP-154), or 412 if the API follows HTTP precondition semantics.
+- Everything returns 500, or errors come back with 200.
 
-| Error | Retryable? | Strategy |
-|-------|-----------|----------|
-| `UNAVAILABLE` | Yes | Exponential backoff |
-| `DEADLINE_EXCEEDED` | Maybe | Increase timeout, then retry |
-| `ABORTED` | Yes | Re-read resource, re-apply changes, retry |
-| `RESOURCE_EXHAUSTED` | Yes | Wait for `RetryInfo.retry_delay`, then retry |
-| `INTERNAL` | Maybe | Retry with backoff; escalate if persistent |
-| All others | No | Fix the request |
+Lower impact (convention/polish):
+- Reason naming is too verbose or too generic, or metadata keys fail the key regex or are named inconsistently across reasons.
+- Duplicate detail types in one response.
+- No `Help` link where the message alone cannot resolve the issue.
+- Messages leak stack traces or SQL, or assume implementation knowledge (**must not**).
 
-## Anti-Patterns
+## Common mistakes
 
-### Generic 500 for everything
-**Problem**: All errors return 500 Internal Server Error.
-**Fix**: Use specific codes. Clients can't retry intelligently without them.
+- Pairing an HTTP `code` with a mismatched `status` in the HTTP/1.1+JSON envelope. There
+  `code` is the HTTP status that corresponds to `google.rpc.Status.code` (AIP-193). So
+  `"status": "FAILED_PRECONDITION"` goes with `"code": 400`, and `ABORTED` goes with 409.
+  If you want 409 for "already paid" or "not pending", choose the gRPC code that maps to
+  409 (`ABORTED` or `ALREADY_EXISTS`) and make sure it means that, or keep
+  `FAILED_PRECONDITION`/400.
 
-### 200 with error body
-**Problem**: HTTP 200 but response body contains an error object.
-**Fix**: Use appropriate HTTP status codes. Error responses use 4xx/5xx.
-
-### Leaking internals in error messages
-**Problem**: Error messages expose stack traces, SQL queries, or internal paths.
-**Fix**: Return user-friendly messages. Log internal details server-side.
-
-### NOT_FOUND for unauthorized users
-**Problem**: Unauthorized user gets 404, confirming resource existence when they get 403 elsewhere.
-**Fix**: Always return PERMISSION_DENIED for unauthorized users, regardless of existence.
+- Treating `ErrorInfo` as optional. It has been **must** since 2023-05.
+- Calling ABORTED, RESOURCE_EXHAUSTED, INTERNAL or DEADLINE_EXCEEDED "retryable". AIP-194 lists them as non-retryable or generally non-retryable.
+- Calling AIP-193 "HTTP-status-first". It mandates `google.rpc.Code` and maps that to HTTP.
+- Calling `reason` snake_case. The prose says "snake_case", but the regex requires UPPER_SNAKE_CASE.
+- Putting the gRPC code number in JSON `error.code`. That field holds the HTTP status.

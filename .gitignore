@@ -28,3 +28,6 @@ vendor/
 
 .env
 .antigravitycli
+
+# skill eval run outputs
+.eval-workspace/
