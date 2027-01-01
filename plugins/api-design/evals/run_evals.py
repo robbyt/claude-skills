@@ -44,20 +44,43 @@ def short_model(model: str) -> str:
 
 def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     ev, model, config, plugin, rep = job
-    eval_dir = workspace / f"iteration-{iteration}" / short_model(model) / f"eval-{ev['id']:02d}-{ev['name']}"
+    eval_dir = (
+        workspace
+        / f"iteration-{iteration}"
+        / short_model(model)
+        / f"eval-{ev['id']:02d}-{ev['name']}"
+    )
     run_dir = eval_dir / config / f"run-{rep}"
     if (run_dir / "run.json").exists():
         return json.loads((run_dir / "run.json").read_text())
     (run_dir / "outputs").mkdir(parents=True, exist_ok=True)
-    meta = {"eval_id": ev["id"], "eval_name": ev["name"], "prompt": ev["prompt"], "assertions": ev.get("assertions", [])}
+    meta = {
+        "eval_id": ev["id"],
+        "eval_name": ev["name"],
+        "prompt": ev["prompt"],
+        "assertions": ev.get("assertions", []),
+    }
     (eval_dir / "eval_metadata.json").write_text(json.dumps(meta, indent=2))
 
     cwd = Path(tempfile.mkdtemp(prefix=f"apireview-{ev['id']}-"))
     for f in ev.get("files", []):
         shutil.copy(EVALS_DIR / f, cwd / Path(f).name)
 
-    cmd = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
-           "--no-session-persistence", "--tools", TOOLS, "--output-format", "stream-json", "--verbose"]
+    cmd = [
+        "claude",
+        "-p",
+        "--model",
+        model,
+        "--setting-sources",
+        "project",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--tools",
+        TOOLS,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
     if plugin:
         # --add-dir lets the run read the skill's reference files. Without it,
         # -p mode denies reads outside the run's cwd, which an interactive user
@@ -68,7 +91,9 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
 
     start = time.time()
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout
+        )
         out, code = proc.stdout, proc.returncode
         err = proc.stderr
     except subprocess.TimeoutExpired as e:
@@ -105,20 +130,37 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     (run_dir / "transcript.md").write_text("\n".join(md))
 
     usage = result.get("usage", {}) or {}
-    total_tokens = sum(usage.get(k, 0) or 0 for k in
-                       ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    total_tokens = sum(
+        usage.get(k, 0) or 0
+        for k in (
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+        )
+    )
     timing = {
         "total_tokens": total_tokens,
         "output_tokens": usage.get("output_tokens", 0),
         "duration_ms": result.get("duration_ms", int(elapsed * 1000)),
-        "total_duration_seconds": round(result.get("duration_ms", elapsed * 1000) / 1000, 1),
+        "total_duration_seconds": round(
+            result.get("duration_ms", elapsed * 1000) / 1000, 1
+        ),
         "cost_usd": result.get("total_cost_usd"),
         "num_turns": result.get("num_turns"),
     }
     (run_dir / "timing.json").write_text(json.dumps(timing, indent=2))
-    info = {"eval": ev["name"], "model": model, "config": config, "rep": rep, "exit_code": code,
-            "skill_triggered": skill_triggered, "tool_counts": tool_counts,
-            "answer_chars": len(answer), "stderr_tail": (err or "")[-500:]}
+    info = {
+        "eval": ev["name"],
+        "model": model,
+        "config": config,
+        "rep": rep,
+        "exit_code": code,
+        "skill_triggered": skill_triggered,
+        "tool_counts": tool_counts,
+        "answer_chars": len(answer),
+        "stderr_tail": (err or "")[-500:],
+    }
     (run_dir / "run.json").write_text(json.dumps(info, indent=2))
     shutil.rmtree(cwd, ignore_errors=True)
     return info
@@ -128,10 +170,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--workspace", required=True, type=Path)
     ap.add_argument("--iteration", required=True, type=int)
-    ap.add_argument("--config", action="append", required=True, help="name=plugin_dir (empty for no plugin)")
+    ap.add_argument(
+        "--config",
+        action="append",
+        required=True,
+        help="name=plugin_dir (empty for no plugin)",
+    )
     ap.add_argument("--models", default="claude-opus-5-6,claude-sonnet-5-6")
     ap.add_argument("--reps", type=int, default=2)
-    ap.add_argument("--evals", default="", help="comma-separated eval ids (default all)")
+    ap.add_argument(
+        "--evals", default="", help="comma-separated eval ids (default all)"
+    )
     ap.add_argument("--parallel", type=int, default=8)
     ap.add_argument("--timeout", type=int, default=1200)
     a = ap.parse_args()
@@ -141,22 +190,33 @@ def main():
         keep = {int(x) for x in a.evals.split(",")}
         evals = [e for e in evals if e["id"] in keep]
     configs = [c.split("=", 1) for c in a.config]
-    jobs = [(ev, m, name, plugin, rep)
-            for rep in range(1, a.reps + 1)
-            for ev in evals
-            for m in a.models.split(",")
-            for name, plugin in configs]
+    jobs = [
+        (ev, m, name, plugin, rep)
+        for rep in range(1, a.reps + 1)
+        for ev in evals
+        for m in a.models.split(",")
+        for name, plugin in configs
+    ]
     print(f"{len(jobs)} runs, parallel={a.parallel}", flush=True)
     with cf.ThreadPoolExecutor(a.parallel) as pool:
-        futs = {pool.submit(run_one, j, a.workspace, a.iteration, a.timeout): j for j in jobs}
+        futs = {
+            pool.submit(run_one, j, a.workspace, a.iteration, a.timeout): j
+            for j in jobs
+        }
         for i, f in enumerate(cf.as_completed(futs), 1):
             try:
                 r = f.result()
-                print(f"[{i}/{len(jobs)}] {r['model']} {r['config']} {r['eval']} rep{r['rep']} "
-                      f"exit={r['exit_code']} skill={r['skill_triggered']} chars={r['answer_chars']}", flush=True)
+                print(
+                    f"[{i}/{len(jobs)}] {r['model']} {r['config']} {r['eval']} rep{r['rep']} "
+                    f"exit={r['exit_code']} skill={r['skill_triggered']} chars={r['answer_chars']}",
+                    flush=True,
+                )
             except Exception as ex:  # keep going; a rerun resumes missing runs
                 j = futs[f]
-                print(f"[{i}/{len(jobs)}] ERROR {j[1]} {j[2]} {j[0]['name']} rep{j[4]}: {ex}", flush=True)
+                print(
+                    f"[{i}/{len(jobs)}] ERROR {j[1]} {j[2]} {j[0]['name']} rep{j[4]}: {ex}",
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Blind an iteration's answers for grading, and write grades back.
 
-  blind.py prepare <iteration_dir>
-      Copies every run's outputs/response.md to
-      <iteration_dir>/_blind/eval-XX/sample-NN.md in a shuffled order
-      (seeded by eval name) and writes the label -> run mapping to
-      <iteration_dir>/_blind/key.json. Graders see only the samples.
+blind.py prepare <iteration_dir>
+    Copies every run's outputs/response.md to
+    <iteration_dir>/_blind/eval-XX/sample-NN.md in a shuffled order
+    (seeded by eval name) and writes the label -> run mapping to
+    <iteration_dir>/_blind/key.json. Graders see only the samples.
 
-  blind.py apply <iteration_dir> <grades.json>
-      grades.json: {"<eval dir name>": {"sample-NN": [{"text", "passed", "evidence"}, ...]}}
-      Writes grading.json into each run dir in the schema that
-      aggregate_benchmark.py and the viewer read.
+blind.py apply <iteration_dir> <grades.json>
+    grades.json: {"<eval dir name>": {"sample-NN": [{"text", "passed", "evidence"}, ...]}}
+    Writes grading.json into each run dir in the schema that
+    aggregate_benchmark.py and the viewer read.
 """
 
 import json
@@ -21,7 +21,9 @@ from pathlib import Path
 
 
 def runs(iteration: Path):
-    for model_dir in sorted(p for p in iteration.iterdir() if p.is_dir() and not p.name.startswith("_")):
+    for model_dir in sorted(
+        p for p in iteration.iterdir() if p.is_dir() and not p.name.startswith("_")
+    ):
         for eval_dir in sorted(model_dir.glob("eval-*")):
             for run_dir in sorted(eval_dir.glob("*/run-*")):
                 yield eval_dir.name, run_dir
@@ -61,12 +63,18 @@ def apply(iteration: Path, grades_path: Path):
             timing = json.loads((run_dir / "timing.json").read_text())
             grading = {
                 "expectations": exps,
-                "summary": {"passed": passed, "failed": len(exps) - passed, "total": len(exps),
-                            "pass_rate": round(passed / len(exps), 4) if exps else 0.0},
-                "execution_metrics": {"tool_calls": run["tool_counts"],
-                                      "total_tool_calls": sum(run["tool_counts"].values()),
-                                      "errors_encountered": 0 if run["exit_code"] == 0 else 1,
-                                      "output_chars": run["answer_chars"]},
+                "summary": {
+                    "passed": passed,
+                    "failed": len(exps) - passed,
+                    "total": len(exps),
+                    "pass_rate": round(passed / len(exps), 4) if exps else 0.0,
+                },
+                "execution_metrics": {
+                    "tool_calls": run["tool_counts"],
+                    "total_tool_calls": sum(run["tool_counts"].values()),
+                    "errors_encountered": 0 if run["exit_code"] == 0 else 1,
+                    "output_chars": run["answer_chars"],
+                },
                 "timing": {"total_duration_seconds": timing["total_duration_seconds"]},
                 "skill_triggered": run["skill_triggered"],
             }
