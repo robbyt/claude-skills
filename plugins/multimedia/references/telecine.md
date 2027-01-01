@@ -135,8 +135,9 @@ MediaInfo shows: `Scan order: Top Field First` or `Bottom Field First`
 ```python
 # Basic VIVTC usage
 from vapoursynth import core
+
 clip = core.vivtc.VFM(clip, order=1)  # Field matching
-clip = core.vivtc.VDecimate(clip)      # Decimation
+clip = core.vivtc.VDecimate(clip)  # Decimation
 ```
 
 **Avisynth TFM+TDecimate**:
@@ -171,6 +172,7 @@ ffmpeg -i input.mkv -vf "yadif=mode=0" output.mkv
 ```python
 # VapourSynth
 import havsfunc as haf
+
 clip = haf.QTGMC(clip, Preset="Slow", TFF=True)
 ```
 
