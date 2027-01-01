@@ -56,6 +56,11 @@ list-tests:
 		fi; \
 	done
 
+## format: Format Python files with ruff (same scope as the CI check)
+.PHONY: format
+format:
+	@uv run ruff format --exclude '**/tests/fixtures/**' .
+
 ## clean: Clean up test artifacts
 .PHONY: clean
 clean:
