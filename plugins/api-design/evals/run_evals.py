@@ -36,6 +36,7 @@ import argparse
 import concurrent.futures as cf
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -43,6 +44,9 @@ import time
 from pathlib import Path
 
 EVALS_DIR = Path(__file__).resolve().parent
+# Config names and model IDs become directory names, and retries delete run
+# dirs. Allow only a single safe path component.
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 TOOLS = "Read,Glob,Grep,Skill"
 SKILL_NAME = "api-review"
 
@@ -233,6 +237,10 @@ def parse_configs(ap, raw):
         name, sep, plugin = c.partition("=")
         if not sep or not name:
             ap.error(f"--config {c!r}: expected name=plugin_dir (or name= for none)")
+        if not SAFE_NAME.fullmatch(name):
+            ap.error(
+                f"--config {name!r}: name must be one path component ([A-Za-z0-9._-], no leading '.' or '-')"
+            )
         if name in seen:
             ap.error(f"--config {name}: duplicate config name")
         seen.add(name)
@@ -272,6 +280,9 @@ def main():
         evals = [e for e in evals if e["id"] in keep]
     configs = parse_configs(ap, a.config)
     models = list(dict.fromkeys(m.strip() for m in a.models.split(",") if m.strip()))
+    for m in models:
+        if not SAFE_NAME.fullmatch(m):
+            ap.error(f"--models: {m!r} is not a valid model ID")
     jobs = [
         (ev, m, name, plugin, rep)
         for rep in range(1, a.reps + 1)

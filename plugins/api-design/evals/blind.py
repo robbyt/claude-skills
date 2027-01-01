@@ -35,6 +35,8 @@ def prepare(iteration: Path):
     blind = iteration / "_blind"
     if blind.exists():
         shutil.rmtree(blind)
+    # Create it up front: if every run is skipped, key.json is still written (empty).
+    blind.mkdir(parents=True)
     by_eval = {}
     skipped = []
     for eval_name, run_dir in runs(iteration):
