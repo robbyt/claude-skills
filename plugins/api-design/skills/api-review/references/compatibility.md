@@ -31,7 +31,7 @@ Sources: [AIP-180: Backwards compatibility](https://google.aip.dev/180), [AIP-20
 | Reorder or remove patterns of a multi-pattern resource | Add new patterns only at the end (AIP-123). |
 | Raise the upper bound of a string's size | **should** be treated as incompatible: DB columns, URL limits. Padding to a fixed size is allowed but **must** be documented. |
 | Change the format or algorithm of an existing field's value | Applies even to `OUTPUT_ONLY` fields (IPv4 to IPv6, ID format, hash). Needs a new version. |
-| Change a static default value of a field on a **resource** | **must not**. Dynamic defaults (e.g. an assigned IP) are exempt. This rule covers resource fields only. For request-parameter defaults such as `page_size`, cite the semantic-change rule instead (below). |
+| Change a static default value of a field on a **resource** | **must not**. Dynamic defaults (e.g. an assigned IP) are exempt. This rule covers resource fields only. Request-parameter defaults such as `page_size` are different: see the semantic-change notes below. |
 | Change whether a default-valued field is serialized (omitted vs present) | **must not**. Clients may treat presence as meaningful. |
 | Add pagination to a List that returned everything | Behaviorally breaking: old clients assume a complete result (AIP-158). |
 | Change an LRO's `response_type` or `metadata_type` | AIP-151. Changing a method to or from an LRO changes its signature, so treat that as breaking too (general practice). |
@@ -60,7 +60,7 @@ Sources: [AIP-180: Backwards compatibility](https://google.aip.dev/180), [AIP-20
 - Changing the HTTP status or error `reason` for an existing condition is a semantic break. The error contract is covered by AIP-193: (reason, domain) stability, and message stability when there is no ErrorInfo.
 - Also semantic breaks, under AIP-180's rule that APIs **must not** "change visible behavior or semantics in ways that are likely to break reasonable user code":
   - Changing the default `order_by` or list ordering that clients observably rely on.
-  - Lowering a default `page_size`, which breaks clients that read only the first page. AIP-158 says the default **should** be documented.
+  - Lowering a default `page_size` is usually *not* a violation. AIP-132 lets an API promise only "a sensible default", which **may** change over time. AIP-158 lets a server return fewer results than requested at any time, so clients must follow `next_page_token`. Flag it as a risk only when the API documented a fixed default value, and clients that read only the first page will then see fewer results. Those clients were already wrong under AIP-158, so frame it as a behavior change to announce, not an AIP-180 break.
   - Turning a sync method into an async (202 + operation) one.
   - Changing the default of a field-mask parameter (AIP-157).
 

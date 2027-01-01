@@ -52,7 +52,11 @@ against the user's constraints rather than applying it mechanically.
   and `allow_missing`.
 
 Don't inflate conventions into blockers. If a design is sound, say so plainly and keep
-the list short.
+the list short. Make the headline verdict match the findings. If one fix stands between
+the design and release, say "ready once X is fixed", not "don't ship". Missing
+documentation (formats, limits, units) can usually be added after a freeze, so list it
+under "should fix". Promote it only when the server already enforces a rule clients
+can't see.
 
 **Be concrete.** For each finding give: where (file:line or endpoint), what goes wrong
 (a concrete failure scenario), the fix (a corrected snippet or request/response shape),
@@ -65,8 +69,10 @@ These are rules commonly misstated from memory, or changed upstream recently.
 
 - **Backward compatibility is AIP-180.** AIP-192 is Documentation. Stability levels are
   AIP-181, versioning AIP-185, version identifiers AIP-184. AIP-180's "default values
-  must not change" rule covers static defaults of *resource* fields. For request
-  defaults such as `page_size`, cite AIP-180's semantic-change rule.
+  must not change" rule covers static defaults of *resource* fields. A server-chosen
+  default `page_size` **may** change over time (AIP-132), and clients must follow
+  `next_page_token` (AIP-158). Lowering one is a behavior change to announce, not an
+  AIP-180 break, unless the API promised a fixed value.
 - **AIP-211 says 403, not 404.** A caller without permission gets `PERMISSION_DENIED`
   (403) whether or not the resource exists. Authorization is checked before request
   validation (AIP-211) and before the existence check (AIP-193). If the resource doesn't

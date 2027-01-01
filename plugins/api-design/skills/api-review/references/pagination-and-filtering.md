@@ -10,7 +10,7 @@ Sources: [AIP-158: Pagination](https://google.aip.dev/158), [AIP-160: Filtering]
 
 Request:
 - Collection requests **should** define `int32 page_size` and `string page_token`. For standard List, AIP-132 makes both **must**.
-- `page_size` **must not** be required. Omitted or `0` → the API picks a default, which it **should** document, and it **must not** error.
+- `page_size` **must not** be required. Omitted or `0` → the API picks a default, which it **should** document, and it **must not** error. The docs **may** promise only "a sensible default", and that default **may** change over time (AIP-132).
 - Above max → **should** coerce down to the max. Negative → **must** return `INVALID_ARGUMENT` (AIP-132 extends this to any invalid value).
 - `page_token` **must not** be required.
 - If `page_size` changes between pages, the service **must** honor the new size. Callers are expected to keep all other arguments the same. If any differ, the API **should** return `INVALID_ARGUMENT`.

@@ -98,8 +98,12 @@ everywhere.
   conventions go beyond AIP-155: 400 if a required key is missing, 409 if the original is
   still in flight, 422 if a key is reused with a different payload. If an API follows that
   draft, do not flag those codes as non-AIP.
-- POST is not idempotent by HTTP semantics, and PUT and DELETE are (RFC 9110). Neither fact
-  stops a duplicate side effect on retry. Only server-side de-duplication does.
+- POST is not idempotent by HTTP semantics, and PUT and DELETE are (RFC 9110). The HTTP
+  method alone doesn't decide retry safety; the operation's effect does. Operations whose
+  effect is repeatable are safe to retry without request IDs: an absolute-value PUT or
+  PATCH, a DELETE of an already-removed resource, or a transition guarded by an atomic
+  state check. Non-idempotent side effects (creates with server-assigned IDs, charges,
+  sends) need server-side de-duplication via a request ID.
 
 ## Review checklist
 
