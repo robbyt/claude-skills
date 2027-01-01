@@ -1,130 +1,102 @@
 # Backward Compatibility
 
-Reference: [AIP-192](https://google.aip.dev/192)
+Sources: [AIP-180: Backwards compatibility](https://google.aip.dev/180), [AIP-200: Precedent](https://google.aip.dev/200). Related rules cited inline: AIP-203 (field behavior), AIP-149 (presence), AIP-158 (pagination), AIP-151 (LRO), AIP-123 (resource types), AIP-134 (update). Stability levels and version naming are in `versioning-and-stability.md` (AIP-181, AIP-185).
 
-## Purpose
+## Baseline (AIP-180)
 
-APIs evolve over time. Understanding what changes are backward-compatible prevents breaking
-existing clients. This is especially critical when multiple teams build against shared APIs.
+- Existing client code **must not** be broken by a minor or patch update. Old clients **must** work against newer servers with the same major version.
+- Three kinds of compatibility, each **must**:
+  - **Source**: old code compiles and runs against the new client library.
+  - **Wire**: serialization still matches.
+  - **Semantic**: old code still gets what reasonable developers expect.
+- AIP-180's list is **indicative, not exhaustive** (**should** be treated that way). It assumes protobuf and JSON, and many consumers in many languages whom the producer does not control.
+- APIs with a limited scope (same-team clients, or enforced client updates) **should** work out their own requirements. Don't apply public-API strictness to an internal API with lock-step deploys without asking.
+- Compatibility obligations depend on stability level. Alpha may break. Beta may break after a deprecation period. See `versioning-and-stability.md`.
 
-## Breaking Changes (Do NOT make these to a stable API)
+## Breaking: must not, within a major version (AIP-180 unless noted)
 
-### Message/Resource Changes
+| Change | Notes |
+|---|---|
+| Remove a component (interface, method, message, field, enum, enum value) | Removing is incompatible. |
+| Rename a component | A rename is remove + add. You **may** add the new name, but **must not** remove the old. If both can carry conflicting values, the behavior **must** be specified. |
+| Change a field's or message's type | Breaking **even if wire-compatible** (e.g. int32 to int64), because generated code changes. |
+| Move a component to another proto file | Wire-compatible, but breaks C++/Python imports. |
+| Move an existing field into or out of a `oneof` | Breaks Go stubs. |
+| Add a **required** field to an existing request message or resource | Also: make an optional field `REQUIRED`, or add `OUTPUT_ONLY`, `INPUT_ONLY` or `IMMUTABLE` to an existing field (AIP-203). |
+| Add or remove the proto3 `optional` qualifier | Changes generated types, e.g. `string` to `*string` in Go (AIP-149). |
+| New client-populated field whose default behavior differs from before | Default **must** equal the pre-field behavior. |
+| Stop populating a field the server used to populate | **must** keep populating it, even if redundant. |
+| Change a resource's name | **must not**, **even across major versions**. The same resource **must** have the same name in v1 and v2. |
+| Change the set of valid resource names, in **either** direction | **should not**. Tighter formats reject old requests. Looser ones break clients that store or validate names per the docs. |
+| Reorder or remove patterns of a multi-pattern resource | Add new patterns only at the end (AIP-123). |
+| Raise the upper bound of a string's size | **should** be treated as incompatible: DB columns, URL limits. Padding to a fixed size is allowed but **must** be documented. |
+| Change the format or algorithm of an existing field's value | Applies even to `OUTPUT_ONLY` fields (IPv4 to IPv6, ID format, hash). Needs a new version. |
+| Change a static default value of a field on a **resource** | **must not**. Dynamic defaults (e.g. an assigned IP) are exempt. This rule covers resource fields only. For request-parameter defaults such as `page_size`, cite the semantic-change rule instead (below). |
+| Change whether a default-valued field is serialized (omitted vs present) | **must not**. Clients may treat presence as meaningful. |
+| Add pagination to a List that returned everything | Behaviorally breaking: old clients assume a complete result (AIP-158). |
+| Change an LRO's `response_type` or `metadata_type` | AIP-151. Changing a method to or from an LRO changes its signature, so treat that as breaking too (general practice). |
+| Other visible behavior changes likely to break reasonable code | **must not**, even if undocumented. This is a judgment call, and the AIP says it is not meant to freeze everything. |
 
-| Change | Why It Breaks |
-|--------|--------------|
-| Removing or renaming a field | Existing clients reference the old field |
-| Changing a field's type | Serialization/deserialization fails |
-| Changing a field number (proto) | Wire format incompatibility |
-| Making an optional field required | Existing requests that omit it will fail |
-| Changing field behavior (e.g., optional → required) | Existing clients not sending the field |
-| Removing an enum value | Clients using that value get errors |
-| Changing resource name pattern | Existing stored references break |
+## Usually safe (AIP-180)
 
-### Method Changes
+- New interfaces, methods, messages, optional fields and enums **may** be added, as long as old-client behavior is unchanged (above).
+- **Enum values**: **may** be freely added to enums used **only in requests**. For enums in **responses or resources**, clients will see the new value and may not handle it. If growth is expected, it **should** be documented, and values **may** still be added "with appropriate caution".
+- `REQUIRED` to `OPTIONAL`, adding `OPTIONAL`, or adding `IDENTIFIER` to an existing `name` field (AIP-203).
+- Relaxing validation of ordinary input values (general practice, not stated in AIP-180). But **not** resource-name formats (**should not**) and **not** string length bounds (**should** treat as incompatible). See above.
+- New fields can clash in generated code, e.g. adding `foo_value` when `foo` exists. Producers **should** know their users' tooling.
 
-| Change | Why It Breaks |
-|--------|--------------|
-| Removing an RPC/endpoint | Clients calling it get NOT_FOUND/UNIMPLEMENTED |
-| Renaming an RPC | Clients reference the old name |
-| Changing HTTP verb (e.g., PUT → PATCH) | Existing client code uses wrong verb |
-| Changing URL pattern | Existing URLs stop working |
-| Changing error codes for existing conditions | Client error handling breaks |
-| Adding required fields to request messages | Existing requests missing the field fail |
+## Update semantics and compatibility (AIP-134)
 
-### Behavioral Changes
+- `PUT` (full replacement) is "strongly discouraged". Adding any field then breaks old clients, because their PUT wipes the new field. PATCH with an `update_mask` is the compatible path.
+- An **omitted** `update_mask` **must** be treated as "all populated fields". An old client's PATCH therefore doesn't clear fields it doesn't know.
+- `update_mask: "*"` (full replacement, **must** be supported) has the **same hazard as PUT**. A client that sends `*` without knowing about newly added mutable fields resets them. AIP-134 says the safest choice is explicit paths. Consumers **should** use `*` only when that risk is acceptable. Don't call `*` risk-free.
 
-| Change | Why It Breaks |
-|--------|--------------|
-| Changing default values | Clients relying on old defaults get different behavior |
-| Changing validation rules (stricter) | Previously valid requests rejected |
-| Changing ordering of list results | Clients relying on order break |
-| Removing pagination support | Clients using page_token break |
-| Changing semantics of existing fields | Client assumptions invalid |
+## REST/JSON/OpenAPI translation (general practice, not AIP rules)
 
-## Non-Breaking Changes (Safe to make)
+- **JSON is name-based.** Renaming a proto field while keeping its number is binary-wire compatible but breaks JSON/REST clients. Under AIP-180 it is a rename either way.
+- Adding a response field breaks clients that deserialize strictly (`additionalProperties: false`, `@JsonIgnoreProperties(ignoreUnknown=false)`, strict codegen). Tell consumers to be tolerant readers. This is not a reason to freeze the schema.
+- OpenAPI `enum` in responses: many generators throw on unknown values. Document extensibility, e.g. `x-extensible-enum`, or model it as a string with known values.
+- Changing `nullable`, or adding a property to `required`, changes generated types. It is the analog of AIP-149/203.
+- Changing the HTTP status or error `reason` for an existing condition is a semantic break. The error contract is covered by AIP-193: (reason, domain) stability, and message stability when there is no ErrorInfo.
+- Also semantic breaks, under AIP-180's rule that APIs **must not** "change visible behavior or semantics in ways that are likely to break reasonable user code":
+  - Changing the default `order_by` or list ordering that clients observably rely on.
+  - Lowering a default `page_size`, which breaks clients that read only the first page. AIP-158 says the default **should** be documented.
+  - Turning a sync method into an async (202 + operation) one.
+  - Changing the default of a field-mask parameter (AIP-157).
 
-### Additive Changes
+## Exceptions and precedent (AIP-200)
 
-| Change | Why It's Safe |
-|--------|--------------|
-| Adding a new optional field | Existing clients ignore it |
-| Adding a new RPC/endpoint | Existing clients don't call it |
-| Adding a new enum value | Existing clients won't encounter it (but see warning below) |
-| Adding a new resource type | No existing references to break |
-| Adding a new response field | Existing clients ignore unknown fields |
-| Relaxing validation (less strict) | Previously valid requests still valid |
+- An API that violates AIP standards **must** carry an internal comment linking `aip.dev/not-precedent`. The comment should also explain what is violated and why. Example: `(-- aip.dev/not-precedent: ... --)`.
+- Only beta or GA APIs count as precedent (**should** only be considered). "Service X does it" is not justification if X is alpha or has a not-precedent note.
+- **Local consistency**: if an API violates a standard everywhere (e.g. `creation_time` instead of `create_time`), new elements in that API **should** follow the local pattern and be marked not-precedent. Don't demand a one-off fix that makes the API inconsistent, and don't demand a breaking fix of a stable violation.
+- Legitimate reasons for exceptions: an external spec (OAuth), existing or partner systems, hard deadlines (review councils **may** grant exceptions), technical constraints.
 
-### Warning: New Enum Values
+## Recent changes
 
-Adding an enum value is technically non-breaking, but can surprise clients that have
-exhaustive switches. Recommend clients handle an "unknown" case.
+- **2025-10-21** (AIP-180): added string length bound increases (treat as incompatible), the rule against changing value format or construction, and the pagination example. Older lists that say "relaxing limits is always safe" are out of date.
+- **2024-12-03 / 2026-10-08** (AIP-134): caveats on `*` full-replacement masks, and the note that `*` is an API convention that standard protobuf FieldMask utilities don't accept.
+- **2024-08-07** (AIP-123, linked from AIP-180): multi-pattern ordering compatibility. **2024-06-05** (AIP-149): adding or removing `optional` is breaking.
 
-## Versioning Strategy
+## Review checklist
 
-### Major Versions
+Breaks clients or loses data (flag as blocking on beta/GA):
+- Field or method removed or renamed, type changed, field moved into or out of a oneof.
+- New required request field, or an optional field made required.
+- Default value, default serialization, or value format changed.
+- Resource name pattern changed, or name validation tightened **or** loosened.
+- String max length raised on an ID or name-like field.
+- Pagination added to an unpaginated List with a default page size smaller than "all".
+- PUT-only update, or clients told to use `update_mask=*`, on a resource that will gain fields.
+- A server-populated field no longer returned.
 
-For breaking changes, increment the major version:
+Needs care, not automatically blocking:
+- New enum values in response enums. Check whether the enum is documented as extensible.
+- Limited-audience APIs. Confirm what compatibility the producer has actually promised.
 
-```
-/v1/publishers/123/books    → stable
-/v2/publishers/123/books    → breaking changes from v1
-```
+## Common mistakes
 
-- Major versions **should** be the first segment of the URL
-- Old versions must continue to work during a migration period
-- Document the migration path clearly
-
-### Stability Levels
-
-| Level | Breaking Changes Allowed? |
-|-------|--------------------------|
-| Alpha (v1alpha1) | Yes — expect changes |
-| Beta (v1beta1) | Discouraged — should be mostly stable |
-| Stable (v1) | No — backward compatibility required |
-
-## Compatibility Checklist for API Changes
-
-Before releasing an API change:
-
-- [ ] No fields removed or renamed
-- [ ] No field types changed
-- [ ] No optional fields made required
-- [ ] No enum values removed
-- [ ] No URL patterns changed
-- [ ] No HTTP verbs changed
-- [ ] No existing error codes changed
-- [ ] No default values changed (or change is explicitly documented)
-- [ ] No validation rules made stricter
-- [ ] New fields are optional with sensible defaults
-- [ ] Proto field numbers unchanged
-
-## PATCH Prevents Compatibility Issues (AIP-134)
-
-This is why Google standardizes on PATCH over PUT:
-
-```
-# V1 resource: {title, author}
-# V2 resource: {title, author, rating}
-
-# PUT from V1 client (doesn't know about rating):
-PUT /books/1 {"title": "...", "author": "..."}
-→ Wipes out rating! Breaking for V2 clients.
-
-# PATCH from V1 client:
-PATCH /books/1 {"title": "..."} updateMask=title
-→ Only title updated. Rating preserved. Safe.
-```
-
-## gRPC/Proto-Specific
-
-- Never reuse a field number after removing a field (use `reserved`)
-- Proto3 handles unknown fields gracefully (ignored, not rejected)
-- Adding fields to `oneof` is breaking if clients exhaustively match
-
-```proto
-message Book {
-  reserved 4;  // Was 'isbn', removed in v1.2
-  reserved "isbn";
-}
-```
+- Citing **AIP-192** for compatibility. AIP-192 is Documentation. Compatibility is **AIP-180**.
+- "Adding an enum value is safe; clients won't see it." That is true only for request-only enums.
+- "Relaxing validation is always safe." It is not, for resource names or string length bounds.
+- "A type change that is wire-compatible is fine." AIP-180 forbids it because of generated code.
+- Treating resource names as changeable across major versions. They must stay the same.

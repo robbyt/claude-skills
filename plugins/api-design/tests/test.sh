@@ -180,6 +180,10 @@ REFERENCE_FILES=(
     "bff-architecture.md"
     "http-transcoding.md"
     "audit-checklist.md"
+    "enumerations.md"
+    "quantities-and-ranges.md"
+    "common-types.md"
+    "revisions.md"
 )
 for ref in "${REFERENCE_FILES[@]}"; do
     if [ ! -f "$REF_DIR/$ref" ]; then

@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+package acme.library.v1;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+service ShelfService {
+  rpc GetShelf(GetShelfRequest) returns (Shelf) {
+    option (google.api.http) = { get: "/v1/{name=branches/*/shelves/*}" };
+    option (google.api.method_signature) = "name";
+  }
+
+  rpc ListShelves(ListShelvesRequest) returns (ListShelvesResponse) {
+    option (google.api.http) = { get: "/v1/{parent=branches/*}/shelves" };
+    option (google.api.method_signature) = "parent";
+  }
+
+  rpc CreateShelf(CreateShelfRequest) returns (Shelf) {
+    option (google.api.http) = {
+      post: "/v1/{parent=branches/*}/shelves"
+      body: "shelf"
+    };
+    option (google.api.method_signature) = "parent,shelf,shelf_id";
+  }
+
+  rpc UpdateShelf(UpdateShelfRequest) returns (Shelf) {
+    option (google.api.http) = {
+      patch: "/v1/{shelf.name=branches/*/shelves/*}"
+      body: "shelf"
+    };
+    option (google.api.method_signature) = "shelf,update_mask";
+  }
+
+  rpc DeleteShelf(DeleteShelfRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/v1/{name=branches/*/shelves/*}" };
+    option (google.api.method_signature) = "name";
+  }
+}
+
+message Shelf {
+  option (google.api.resource) = {
+    type: "library.acme.com/Shelf"
+    pattern: "branches/{branch}/shelves/{shelf}"
+    singular: "shelf"
+    plural: "shelves"
+  };
+
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string display_name = 2 [(google.api.field_behavior) = REQUIRED];
+  Genre genre = 3 [(google.api.field_behavior) = OPTIONAL];
+  int32 capacity = 4 [(google.api.field_behavior) = OPTIONAL];
+  google.protobuf.Timestamp create_time = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp update_time = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  string etag = 7;
+}
+
+enum Genre {
+  FICTION = 0;
+  NONFICTION = 1;
+  REFERENCE = 2;
+  CHILDREN = 3;
+}
+
+message GetShelfRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { type: "library.acme.com/Shelf" }
+  ];
+}
+
+message ListShelvesRequest {
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { child_type: "library.acme.com/Shelf" }
+  ];
+  // Max 100; values above 100 are coerced to 100. Defaults to 25.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message ListShelvesResponse {
+  repeated Shelf shelves = 1;
+  string next_page_token = 2;
+}
+
+message CreateShelfRequest {
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { child_type: "library.acme.com/Shelf" }
+  ];
+  string shelf_id = 2 [(google.api.field_behavior) = REQUIRED];
+  Shelf shelf = 3 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message UpdateShelfRequest {
+  Shelf shelf = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+message DeleteShelfRequest {
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = { type: "library.acme.com/Shelf" }
+  ];
+  string etag = 2 [(google.api.field_behavior) = OPTIONAL];
+}

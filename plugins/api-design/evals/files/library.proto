@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package acme.library.v1;
+
+import "google/protobuf/empty.proto";
+
+// Library inventory service. Used by the branch kiosks, the mobile app,
+// and the nightly sync job that reconciles copies with the warehouse.
+service LibraryService {
+  rpc GetBook(GetBookRequest) returns (Book);
+  rpc ListBooks(ListBooksRequest) returns (ListBooksResponse);
+  rpc CreateBook(CreateBookRequest) returns (Book);
+
+  // Replaces the stored book with the one in the request.
+  rpc UpdateBook(UpdateBookRequest) returns (Book);
+
+  rpc DeleteBook(DeleteBookRequest) returns (google.protobuf.Empty);
+
+  // Decrements copies_available and records the loan.
+  rpc CheckoutBook(CheckoutBookRequest) returns (Book);
+}
+
+message Book {
+  string id = 1;        // server-generated uuid
+  string shelf_id = 2;
+  string title = 3;
+  string author = 4;
+  int32 copies_available = 5;
+
+  // One of "AVAILABLE", "CHECKED_OUT", "LOST". Staff change this by calling
+  // UpdateBook with the new value.
+  string status = 6;
+
+  int64 created = 7;    // unix seconds
+}
+
+message GetBookRequest {
+  string id = 1;
+}
+
+message ListBooksRequest {
+  string shelf_id = 1;
+}
+
+message ListBooksResponse {
+  repeated Book books = 1;
+}
+
+message CreateBookRequest {
+  Book book = 1;
+}
+
+message UpdateBookRequest {
+  Book book = 1;
+}
+
+message DeleteBookRequest {
+  string id = 1;
+}
+
+message CheckoutBookRequest {
+  string id = 1;
+  string member_id = 2;
+}

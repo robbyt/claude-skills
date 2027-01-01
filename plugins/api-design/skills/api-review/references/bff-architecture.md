@@ -1,142 +1,71 @@
 # BFF Architecture and Service Boundaries
 
-This reference codifies the architectural principles for Backend-for-Frontend (BFF)
-layers, backend APIs, and service boundary design. While not a specific AIP, these
-patterns directly apply Google's API design philosophy to multi-tier architectures.
+Sources: none. No AIP covers Backend-for-Frontend layers. **Everything in this file is general practice or an organizational baseline, not an AIP rule**, except where a specific AIP is cited for a backend-API rule. Don't cite an AIP number for a BFF boundary rule.
 
-## The Three-Layer Model
+## Layer responsibilities (general practice)
 
-| Layer | Responsibility | Does NOT Contain |
-|-------|---------------|-----------------|
-| **Frontend + BFF** | UI rendering, session management, auth token handling, request routing, lightweight response shaping | Database connections, business logic, data joins across sources, authorization decisions |
-| **Backend APIs** | Business operations, domain logic, data integrity, validation, audit logging, idempotent and conflict-aware mutations | UI-specific concerns, session state, frontend formatting |
-| **AuthZ Service** | Centralized access control, relationship-based policy enforcement | Business logic — answers "is this allowed?" not "what should happen?" |
+| Layer | Owns | Does not own |
+|---|---|---|
+| **BFF** (one per frontend) | Session and cookie handling, token exchange and forwarding, calling backend APIs, **composing and aggregating** several backend calls into one view, response shaping (field selection, renaming, formatting for the UI), pagination passthrough, caching of public or safe data, translating backend errors into UI states | Database or storage access, business rules, authorization decisions, being the system of record |
+| **Backend APIs** | Domain operations, validation, invariants, data integrity, authorization enforcement, audit, idempotency and concurrency control | UI formatting, browser session state |
+| **AuthZ service** (if present) | Policy evaluation: "is principal P allowed permission X on resource R?" | Business workflow |
 
-## BFF Anti-Patterns
+## Legitimate BFF work, not a violation
 
-### Direct Database Connections
+- **Aggregation / composition**: call `GetUser`, `ListOrders` and `GetRecommendations` in parallel and return one screen payload. This is the main reason BFFs exist. It becomes a problem only when the merge step embeds domain rules (below).
+- **Response shaping**: drop fields, flatten, rename for the UI, format dates and currency for display, map enums to labels.
+- **Session handling**: hold the session cookie, refresh tokens, attach the user's credential to backend calls (e.g. a token-handler pattern for SPAs).
+- **Coarse access gating**: "is there a logged-in session?" and routing unauthenticated users to login. That is authentication, not authorization.
+- **UI-driven partial results**: rendering a page with one widget missing when one backend call fails. Make it explicit, and don't hide the failure as empty data.
 
-**Problem**: BFF contains SQL queries, connection pools, or ORM configurations.
+## Violations (general practice)
 
-**Why it's wrong**: The BFF now owns data integrity, schema knowledge, and connection
-lifecycle. Multiple BFFs connecting to the same database create consistency risks and
-make schema changes dangerous.
+| Smell in BFF code | Why it's a problem | Fix |
+|---|---|---|
+| DB driver, ORM, connection pool, or direct reads of another service's storage | BFF becomes coupled to schema; multiple writers break integrity; backend invariants bypassed | Backend API owns all data access; BFF calls it |
+| Business rules: eligibility, pricing, workflow or state-machine transitions, validation that decides outcomes | Rules fork across clients (web, mobile, CLI); no single source of truth | Move into a backend method. See "Backend API shape" below |
+| Authorization decisions: role checks, "is owner" checks, filtering rows the user may not see | Inconsistent enforcement; other clients hitting the backend directly bypass it | Backend checks permission on every call (AIP-211 ordering applies there); BFF forwards the user's identity |
+| Cross-source joins that compute domain facts (e.g. "order is overdue if shipment.date > invoice.due") | That is a business rule disguised as aggregation | Backend exposes the fact as a field or method |
+| Swallowing or remapping backend errors: everything to 500, 403 to 404, dropping `ErrorInfo` | Clients lose actionable errors; can leak existence | Pass through code and `ErrorInfo.reason` (AIP-193); map to UI states only at the edge |
+| Retries at the BFF on top of client and backend retries | Retry amplification; duplicate writes if mutation retries lack request IDs | One retry layer; only retry per AIP-194 (`retry-strategy.md`) |
+| BFF exposed as a public API to third parties | A UI-specific contract turns into an unversioned public one | Publish a real versioned backend API (AIP-185) |
 
-**Fix**: Backend API owns all data access. BFF calls API endpoints.
+Calibrate impact:
+- DB access, authorization decisions and business rules in a BFF are architectural defects with security and integrity consequences.
+- Aggregation and shaping are fine.
+- Duplicated display formatting across BFFs is only polish.
 
-### Business Logic in the BFF
+## Backend API shape that keeps BFFs thin (AIP-cited where stated)
 
-**Problem**: BFF contains conditional logic that determines application behavior: validation
-rules, workflow state machines, pricing calculations, eligibility checks.
+- **Prefer standard methods** (Get/List/Create/Update/Delete) when an operation fits their semantics. AIP-136 says custom methods **should** only be used for what can't be easily expressed with standard methods, but also says not to contort standard methods to "sort of work".
+- **Use custom methods for state transitions and real domain actions.** AIP-216 says a `State` field **should not** be set through Update and **should** change through custom methods, e.g. `POST /v1/orders/1:approve` instead of `PATCH {"state":"APPROVED"}`. A disallowed transition **must** return `FAILED_PRECONDITION`. Actions like `:merge` or `:provision` that don't map to CRUD are legitimate custom methods (AIP-136).
+- **Declarative-friendly resources** (AIP-128), those meant for Terraform-style tools, **should not** use custom methods, with exceptions for rarely used imperative operations like Move or Rename. They **must** use only strongly consistent standard methods and **must** have an `etag`. If updates take time to realize, they **should** expose an output-only `reconciling` field, which **must** be true while actual and intended state differ. Decide per resource whether it is declarative-friendly or action-oriented. Don't recommend `:approve`-style methods on a resource meant for IaC without noting the conflict.
+- **PATCH over PUT** (AIP-134): Update **should** support partial update via PATCH. PUT **may** be used only if the method will only ever do full replacement, and that is "strongly discouraged" because adding fields then breaks old clients.
 
-**Why it's wrong**: Business rules become fragmented across BFF and backend. No single
-source of truth. Rules are duplicated when another client (mobile, CLI) needs the same logic.
+## Organizational baseline (not AIP requirements)
 
-**Fix**: Backend API exposes business-operation endpoints (AIP-136 custom methods). BFF
-only calls them and shapes responses.
+Teams sharing an application commonly adopt these. **Present them as the org's bar, not as AIP rules.**
+1. BFFs contain no database connections, business rules, or authorization decisions.
+2. Backend APIs expose domain operations, not raw table CRUD.
+3. Mutations accept a request ID or idempotency key. AIP-155 makes `request_id` optional (**may**) and only specifies how it behaves when present.
+4. Mutable resources carry an `etag`. AIP-154 makes it **may**. It is **must** only for declarative-friendly resources (AIP-128).
+5. Authorization goes through one policy service, e.g. a Zanzibar-style system. AIP-211 specifies check ordering and error codes, not where the policy lives.
+6. Contracts are schema-first (protobuf or OpenAPI) with automated breaking-change checks (`compatibility.md`).
+7. The API and BFF layers have automated tests.
 
-### Data Assembly Across Sources
+## Review checklist
 
-**Problem**: BFF queries multiple backends, joins the data, and returns assembled objects.
+- Does the BFF import a DB or ORM client, or read another service's storage? **Blocking.**
+- Does the BFF decide who may see or do what, beyond "is there a session"? **Blocking.** The backend must enforce it.
+- Does the BFF compute outcomes (prices, eligibility, state changes)? **High.** Move it to the backend.
+- Does aggregation only merge and reshape backend responses? **Fine.** Check that partial failures are handled explicitly.
+- Does the BFF preserve backend error codes and reasons? **Medium.**
+- Does the BFF retry mutations that have no idempotency key? **High.** Risk of duplicate writes.
+- Backend: state changes via Update on a `state` field? **Medium** (AIP-216 **should not**). PUT-only update on an evolving resource? **Medium** (AIP-134).
 
-**Why it's wrong**: The BFF is now an unversioned, untested orchestration layer. Join logic
-is fragile, error handling is inconsistent, and partial failures are poorly handled.
+## Common mistakes
 
-**Fix**: Backend API that owns the domain provides a composite endpoint. If cross-domain
-aggregation is needed, a dedicated aggregation service owns the contract.
-
-### Independent Authorization
-
-**Problem**: Each team's BFF implements its own RBAC/permission checks.
-
-**Why it's wrong**: Inconsistent access control across teams. Audit is impossible. Policy
-changes require updating every BFF.
-
-**Fix**: Centralized authorization service (e.g., SpiceDB/Zanzibar model). Backend APIs
-call AuthZ; BFF only forwards tokens.
-
-## Backend API Design Principles
-
-### Business Operations, Not Table CRUD (AIP-136)
-
-APIs expose operations that represent real domain actions:
-
-| Wrong (CRUD) | Right (Business Operation) |
-|-------------|---------------------------|
-| `POST /patients` + `PUT /patients/1` + `DELETE /patients/2` | `POST /patients:merge` |
-| `PUT /teams/1 {"provisioned": true}` | `POST /teams/1:provision` |
-| `PUT /orders/1 {"status": "approved"}` | `POST /orders/1:approve` |
-
-The API owns the complete operation including validation, side effects, and audit.
-
-### Idempotent, Conflict-Aware Mutations (AIP-154, AIP-155)
-
-All mutating operations accept:
-- **Idempotency keys** (`request_id`): safe retries after network failures
-- **ETags**: optimistic concurrency preventing lost updates
-
-```
-POST /v1/teams:provision
-{
-  "request_id": "550e8400-e29b-41d4-a716-446655440000",
-  "team": {"name": "teams/new-team", "etag": "\"abc\"", ...}
-}
-```
-
-### Declarative Desired-State (AIP-128)
-
-Clients send the intended end state, not incremental deltas:
-
-```
-# Wrong: imperative sequence
-PATCH /book {"title": "new"}
-PATCH /book {"rating": 5}
-PATCH /book {"published": true}
-
-# Right: declarative desired state
-PATCH /book {"title": "new", "rating": 5, "published": true}
-→ Server reconciles current → desired
-```
-
-This eliminates ordering dependencies and race conditions.
-
-## Integration Requirements
-
-Teams contributing to a shared application must meet this baseline:
-
-1. **Backend APIs expose business operations, not table-level CRUD**
-2. **All mutating endpoints support idempotency keys** (AIP-155)
-3. **Resources include etag for optimistic concurrency** (AIP-154)
-4. **Authorization delegates to centralized AuthZ**
-5. **BFF contains no database connections or business logic**
-6. **Automated test coverage exists for API and BFF layers**
-
-## Migration Strategy
-
-### Phase 1: Establish Boundaries
-
-1. Backend teams redesign APIs as business-operation endpoints
-2. Remove BFF database connections, replace with API calls
-3. Move authorization to centralized service
-4. Establish test coverage requirements
-
-### Phase 2: Harden Contracts
-
-1. Migrate service-to-service communication to gRPC + Protocol Buffers
-2. Proto schemas become canonical API contract
-3. Generated client libraries with compatibility checks
-4. Breaking changes caught at compile time
-
-## Reviewing BFF Code
-
-When auditing a BFF, look for:
-
-| Red Flag | What It Means | AIP Guidance |
-|----------|--------------|-------------|
-| SQL/ORM imports | BFF owns data access | Move to backend API |
-| `if/else` business rules | BFF owns domain logic | Backend custom methods (AIP-136) |
-| Multiple API calls assembled into one response | BFF does orchestration | Backend composite endpoint |
-| Permission checks | BFF owns auth decisions | Centralized AuthZ |
-| No `request_id` on mutations | Not idempotent | Add per AIP-155 |
-| No `etag` on resources | No concurrency control | Add per AIP-154 |
-| `PUT` instead of `PATCH` | Backward compatibility risk | Switch to PATCH (AIP-134) |
+- Calling **all** aggregation in a BFF an anti-pattern. Composition is the BFF's job. Embedded domain rules are the problem.
+- Citing AIP-136 for "never expose CRUD". AIP-136 **prefers** standard methods. Custom methods are for what CRUD can't express, and state transitions are covered by AIP-216.
+- Citing AIP-155 or AIP-154 as **requiring** request IDs or etags everywhere. Both are **may**, except etag on declarative-friendly resources.
+- Using AIP-128 to mean "send the whole desired state in one PATCH". AIP-128 is about IaC-compatible resources: strongly consistent standard methods, `reconciling`, etag, custom methods discouraged (**should not**).

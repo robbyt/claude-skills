@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: Storefront Orders API
+  version: 1.4.0
+  description: Public API used by our web store, iOS/Android apps, and partner integrations.
+paths:
+  /api/orders:
+    get:
+      summary: List the caller's orders
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 1000 } }
+      responses:
+        "200":
+          description: Orders plus a total count (COUNT(*) over the orders table)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  orders: { type: array, items: { $ref: "#/components/schemas/Order" } }
+    post:
+      summary: Place an order
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Order" }
+      responses:
+        "200":
+          description: >-
+            Always 200. On failure the body is {"success": false, "error": "<message>"}.
+  /api/orders/{orderId}:
+    get:
+      summary: Get an order
+      description: >-
+        Returns 404 if the order does not exist, 403 if it exists but belongs to
+        another customer.
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The order }
+        "403": { description: Not your order }
+        "404": { description: No such order }
+    put:
+      summary: Update an order (shipping address, notes, items)
+      description: The request body replaces the stored order.
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Order" }
+      responses:
+        "200": { description: Updated order }
+  /api/orders/{orderId}/cancel:
+    get:
+      summary: Cancel an order
+      description: Cancels the order and refunds the card. Linked from confirmation emails.
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Cancelled }
+  /api/orders/{orderId}/payments:
+    post:
+      summary: Charge the customer's card for this order
+      description: >-
+        Mobile clients retry automatically on timeout (3 attempts, 2s backoff).
+      parameters:
+        - { name: orderId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                card_token: { type: string }
+                amount: { type: number, format: float }
+      responses:
+        "200": { description: Charged }
+components:
+  schemas:
+    Order:
+      type: object
+      properties:
+        order_id: { type: string }
+        customerName: { type: string }
+        TotalAmount: { type: number, format: float, description: "USD" }
+        status: { type: string, description: "pending | paid | shipped | cancelled" }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              sku: { type: string }
+              qty: { type: integer }

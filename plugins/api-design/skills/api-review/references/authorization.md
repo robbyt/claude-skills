@@ -1,106 +1,73 @@
 # Authorization Checks
 
-Reference: [AIP-211](https://google.aip.dev/211)
+Sources: [AIP-211: Authorization checks](https://google.aip.dev/211), [AIP-193: Errors](https://google.aip.dev/193) (Permission Denied section)
 
-## Core Rule
+## Rules
 
-Services **must** check authorization before validating any request. This ensures a
-secure API surface and consistent user experience.
+| Rule | Strength | AIP |
+|---|---|---|
+| Check authorization **before validating** any request | **must** | 211 |
+| An operation may need several permissions or preconditions to be authorized | **may** | 211 |
+| If the request fails authorization for any reason, return `PERMISSION_DENIED` (HTTP 403) | **must** | 211, 193 |
+| Return `PERMISSION_DENIED` whether or not the resource or parent exists. Check permission before existence | **must** | 193 |
+| The message should look like `Permission '{p}' denied on resource '{r}' (or it might not exist).` | **should** | 211 |
+| If authorization can't be decided because the resource doesn't exist, check the read-children permission on the **parent**. If that passes, return `NOT_FOUND` | **should** | 211 |
+| If the caller is authorized but the resource or parent does not exist, return `NOT_FOUND` (404) | **must** | 193 |
+| Check only the permission for the method being called. Don't "help out" by checking related permissions that could reveal existence | **should** / **should not** | 211 |
 
-## Authorization Flow
-
-```
-Request received
-  → Check authorization FIRST
-    → Fails? Return PERMISSION_DENIED (403)
-  → Check if resource exists
-    → Not found? Return NOT_FOUND (404)
-  → Validate request
-    → Invalid? Return INVALID_ARGUMENT (400)
-  → Execute operation
-```
-
-## Error Message Format
-
-When authorization fails, the error message **should** follow this pattern:
+Resulting order:
 
 ```
-Permission '{permission}' denied on resource '{resource}' (or it might not exist).
+authorize (on resource, or read-children on parent if the resource is absent)
+  fail -> PERMISSION_DENIED 403 "... (or it might not exist)"
+then existence and request validation
+  missing -> NOT_FOUND 404 | bad input -> INVALID_ARGUMENT 400 | ...
 ```
 
-The "(or it might not exist)" suffix is critical — it prevents leaking information about
-whether a resource exists to unauthorized users.
+AIP-211 does not fix the order between `NOT_FOUND` and `INVALID_ARGUMENT` after authorization passes. It only requires authorization first.
 
-## Why This Order Matters
+### Multiple operations (AIP-211)
 
-### Information Leakage Prevention
+Example: a user cannot read a resource in a collection with user-specified IDs, but can create resources there. A duplicate-ID create would reveal that the resource exists. Get and Create **should** each check only their own permissions when picking the error. They should not cross-check each other's permissions. Cross-checking is hard to get right and tends to leak.
 
-If an unauthorized user sends:
-```
-GET /v1/projects/secret-project/databases/customer-db
-```
+Tension with AIP-133: it says that when a Create would duplicate a resource the caller cannot see, the service **must** return `PERMISSION_DENIED` instead of `ALREADY_EXISTS`. That does require knowing whether the caller can see the existing resource. When reviewing, accept either approach as long as unauthorized callers cannot learn that the resource exists. Flag designs that return `ALREADY_EXISTS` to callers who have no read access.
 
-| Wrong Approach | Risk |
-|----------------|------|
-| Check existence first, return NOT_FOUND | Attacker learns the resource doesn't exist |
-| Return NOT_FOUND for some, PERMISSION_DENIED for others | Attacker enumerates which resources exist |
+## Why 403 and not 404 (AIP-211 rationale)
 
-| Correct Approach | Result |
-|-----------------|--------|
-| Always check auth first, return PERMISSION_DENIED | No information leaked about existence |
+RFC 7231 §6.5.3, now RFC 9110 §15.5.4, **allows** a server to return 404 instead of 403 to hide existence. AIP-211 **deliberately chooses 403**:
+1. Getting 404 until you have enough permission to get 403 is counter-intuitive and hard to troubleshoot. Sending missing-permission details with a 404 gives a mixed message.
+2. 404 is often an actionable result ("get or create"). Overloading it takes that away from clients.
+3. 404 is cacheable by default, and permission errors generally are not.
+4. 403 matches most real-world authorization systems.
 
-### Consistency
+The "(or it might not exist)" suffix is what stops the 403 from confirming existence. The same 403 goes out whether or not the resource exists.
 
-Users should never see different error codes for the same lack of permission based on
-whether the resource happens to exist. `PERMISSION_DENIED` means "you can't do this" —
-always.
+## HTTP/REST notes (general practice, not AIP rules)
 
-## When Resource Doesn't Exist
+- 401 vs 403: 401 (`UNAUTHENTICATED`) means no valid credentials and should carry `WWW-Authenticate`. 403 means the identity is known but lacks permission. Don't return 401 for an authorization failure.
+- Many public REST APIs (GitHub, for example) use 404 to hide private resources. That is RFC-compliant but not AIP-aligned. When reviewing a non-AIP API, flag it as a design choice with the trade-offs above, not as a defect. It is a defect only when the API mixes the two, so that the choice of code itself leaks existence.
+- Side channels also leak existence: timing differences, different error bodies, `ETag` or `Location` headers, list counts. Check that the 403 for a missing resource matches the 403 for an existing one byte for byte.
+- Centralized authorization, and keeping authorization decisions out of BFFs, is an architectural practice. It is not in AIP-211. See `bff-architecture.md`.
 
-If authorization cannot be determined because the resource doesn't exist:
-- Check authorization to read children on the **parent** resource
-- If that passes, return `NOT_FOUND` (the user has enough permission to know it's missing)
-- If that fails, return `PERMISSION_DENIED`
+## Review checklist
 
-## Multiple Operations
+High impact (security, information leakage):
+- Validation errors (`INVALID_ARGUMENT` with field details) are returned before the authorization check. This leaks schema or state to unauthorized callers and violates AIP-211 **must**.
+- `NOT_FOUND` for unauthorized callers on some paths and `PERMISSION_DENIED` on others. The combination lets a caller enumerate resources.
+- `ALREADY_EXISTS` on create reveals resources the caller cannot read.
+- The 403 body or headers differ depending on whether the resource exists.
 
-When a service has two operations with different permissions that could both reveal
-resource existence:
+Medium impact:
+- The resource is missing and the service returns 403 to callers who do have read-children permission on the parent. They should get `NOT_FOUND`.
+- Another method's permission is checked to decide the error code ("help out" logic).
 
-- Only check the permission for the operation being called
-- Do **not** check related permissions to "help out"
-- Cross-checking permissions is complex, error-prone, and risks accidental information leaks
+Polish:
+- The message doesn't follow `Permission '{p}' denied on resource '{r}' (or it might not exist).` (**should**).
+- `ErrorInfo` is missing on the 403. It is required by AIP-193 for every error.
 
-### Example
+## Common mistakes
 
-A user can create resources (and would get `ALREADY_EXISTS` revealing a duplicate) but
-cannot read them. The Create method should only check Create permission, not Read
-permission, when deciding what error to return.
-
-## Why Not 404 for Unauthorized Users?
-
-RFC 7231 permits using 404 instead of 403 to hide existence, but AIP-211 recommends
-against this because:
-
-1. "Getting 404 until you have enough permission to get 403" is counter-intuitive
-2. 404 is often a valid, actionable response (e.g., "get or create"); overloading it
-   for permission errors removes this benefit
-3. 404 responses are cacheable by default; permission errors should not be cached
-4. Using 403 consistently is more aligned with real-world authorization systems
-
-## Centralized Authorization
-
-From the BFF architecture principles: authorization belongs in a centralized service
-(e.g., SpiceDB/Zanzibar), not scattered across individual BFFs or services.
-
-Backend APIs call the AuthZ service; the BFF forwards tokens but does not make
-authorization decisions.
-
-## Review Checklist
-
-- [ ] Authorization checked before any other validation (AIP-211)
-- [ ] PERMISSION_DENIED (403) returned for unauthorized users, regardless of resource existence (AIP-211)
-- [ ] Error message includes "(or it might not exist)" to prevent existence leakage (AIP-211)
-- [ ] NOT_FOUND (404) only returned to users who have sufficient permission (AIP-193, AIP-211)
-- [ ] Each operation only checks its own permissions, not related ones (AIP-211)
-- [ ] Authorization is centralized, not per-team/per-BFF
+- **Claiming AIP-211 endorses 404 to hide existence.** It says the opposite. It cites RFC 7231's permission to do so and rejects it.
+- Saying "check existence, then permission". The order is authorization first.
+- Treating the parent read-children fallback as a **must**. It is a **should**.
+- Citing AIP-211 for authentication (401) behavior. AIP-211 covers authorization only.
