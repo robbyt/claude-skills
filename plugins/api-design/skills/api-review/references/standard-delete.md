@@ -94,7 +94,7 @@ High impact (data loss or unrecoverable state):
 - No etag on delete for resources edited concurrently or managed declaratively (deletes the wrong version; declarative-friendly **must** have it).
 - Soft-delete resource whose ID can't be reused, but with no Undelete (name permanently burned).
 - Expunge guarded only by the delete permission.
-- 404 to unauthorized callers (leaks existence) or existence checked before permission.
+- 404 to unauthorized callers in an AIP-style API (AIP-193/211 say 403; it leaks existence only if other paths return 403), or existence checked before permission.
 
 Medium:
 - Missing resource returns success without `allow_missing` (masks client bugs), or no `allow_missing` for declarative tooling.
@@ -110,6 +110,6 @@ Convention / polish:
 
 - Using `expire_time` for the purge time. Current AIP-164 uses `purge_time`, plus `delete_time`.
 - Saying soft delete is recommended for declarative resources. AIP-128 says **should not**, unless IDs can't be reused.
-- Giving `FAILED_PRECONDITION` or 412 for an etag mismatch. AIP says `ABORTED`/409.
+- Giving `FAILED_PRECONDITION` for an etag mismatch, or 412 in an API that claims AIP conformance. AIP says `ABORTED`/409. In a plain-HTTP API, a failed `If-Match` returning 412 is legitimate (RFC 9110).
 - Saying a second delete must succeed "because DELETE is idempotent". AIP-135 says `NOT_FOUND` unless `allow_missing`.
 - Saying cascading is fine when there is no `force` field. It **must** still fail if children exist.

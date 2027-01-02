@@ -157,15 +157,16 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     root = (workspace / f"iteration-{iteration}").resolve()
     eval_dir = root / model_dir(model) / f"eval-{ev['id']:02d}-{ev['name']}"
     run_dir = eval_dir / config / f"run-{rep}"
+    # Names are validated in main(). This guard keeps every write and delete
+    # at exactly the expected place even if that is bypassed. It checks the
+    # parent first, so nothing is removed under a redirected config dir.
+    if run_dir.parent.resolve() != run_dir.parent or eval_dir.resolve().parent != (
+        root / model_dir(model)
+    ):
+        raise ValueError(f"run dir {run_dir} is not at its expected place under {root}")
     # A stray file or symlink where the run dir goes is safe to remove.
     if run_dir.is_symlink() or run_dir.is_file():
         run_dir.unlink()
-    # Names are validated in main(). This guard keeps every write and the
-    # delete below at exactly the expected place even if that is bypassed.
-    if run_dir.resolve() != run_dir or eval_dir.resolve().parent != root / model_dir(
-        model
-    ):
-        raise ValueError(f"run dir {run_dir} is not at its expected place under {root}")
 
     eval_dir.mkdir(parents=True, exist_ok=True)
     write_json_atomic(eval_dir / "eval_metadata.json", eval_meta(ev))
@@ -181,6 +182,13 @@ def run_one(job, workspace: Path, iteration: int, timeout: int) -> dict:
     }
     done = completed(run_dir, expect)
     if done:
+        # Reuse the answer, but drop grades made against different assertions.
+        try:
+            old = json.loads((run_dir / "eval_metadata.json").read_text())
+        except (OSError, json.JSONDecodeError):
+            old = {}
+        if old.get("assertions") != ev.get("assertions", []):
+            (run_dir / "grading.json").unlink(missing_ok=True)
         write_json_atomic(run_dir / "eval_metadata.json", eval_meta(ev))
         return done
     # Start clean, so nothing from a failed attempt (e.g. grading.json) survives.

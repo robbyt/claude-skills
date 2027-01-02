@@ -58,7 +58,8 @@ message Book {
 - **Breaks clients:** renaming or removing values after GA. An output enum gaining values with no "may grow" documentation, where clients use closed OpenAPI enums or exhaustive switches. Reusing an integer for a different meaning. Integer mapping mismatches between APIs sharing an enum.
 - **Data ambiguity:** a meaningful zero value, but only where the API must tell "unset" apart from that value (they become indistinguishable). A clearly useful zero value such as `UNKNOWN` is allowed (AIP-126), so don't recommend renumbering when unset and zero really mean the same thing. A `bool` whose `false` default is the unsafe case. A `bool` where three states are actually needed.
 - **Design fit:** an enum for codes that have a standard (AIP-143), which should be `string`. An enum that changes monthly (should be a documented `string` in `kebab-case`). A user-settable `State` field (AIP-216).
-- **Polish:** missing `_UNSPECIFIED`, package-level values without a prefix, nested values with a redundant prefix, frozen-or-growing not documented.
+- **Breaking to fix after GA (fix before v1 / freeze):** a real value at 0 (e.g. `FICTION = 0`) where the API must tell unset apart from it, and package-level values without a prefix (or nest a single-use enum instead). These are **should** rules (AIP-126). The urgency comes from the fix becoming a renumber or rename later (AIP-180).
+- **Polish:** nested values with a redundant prefix, and frozen-or-growing not documented (say so before new values ship).
 
 ## Common mistakes
 

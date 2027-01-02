@@ -30,7 +30,7 @@ AIP-211 does not fix the order between `NOT_FOUND` and `INVALID_ARGUMENT` after 
 
 Example: a user cannot read a resource in a collection with user-specified IDs, but can create resources there. A duplicate-ID create would reveal that the resource exists. Get and Create **should** each check only their own permissions when picking the error. They should not cross-check each other's permissions. Cross-checking is hard to get right and tends to leak.
 
-Tension with AIP-133: it says that when a Create would duplicate a resource the caller cannot see, the service **must** return `PERMISSION_DENIED` instead of `ALREADY_EXISTS`. That does require knowing whether the caller can see the existing resource. When reviewing, accept either approach as long as unauthorized callers cannot learn that the resource exists. Flag designs that return `ALREADY_EXISTS` to callers who have no read access.
+Tension with AIP-133: it says that when a Create would duplicate a resource the caller cannot see, the service **must** return `PERMISSION_DENIED` instead of `ALREADY_EXISTS`. That does require knowing whether the caller can see the existing resource. AIP-211's approach (**should**) would return `ALREADY_EXISTS`, which reveals existence. AIP-133 (**must**) requires `PERMISSION_DENIED` in that case. Follow AIP-133, and flag designs that return `ALREADY_EXISTS` to callers who have no read access.
 
 ## Why 403 and not 404 (AIP-211 rationale)
 

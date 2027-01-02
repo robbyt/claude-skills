@@ -16,7 +16,7 @@ rpc UpdateBook(UpdateBookRequest) returns (Book) {
 }
 message UpdateBookRequest {
   Book book = 1 [(google.api.field_behavior) = REQUIRED];
-  google.protobuf.FieldMask update_mask = 2;
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 ```
 
@@ -104,12 +104,12 @@ High impact (data loss or broken clients):
 - `allow_missing` upsert that skips the update-permission check.
 
 Medium:
-- `update_mask` marked `REQUIRED`, named differently, or paths prefixed with the resource field name.
+- `update_mask` marked `REQUIRED` (violates AIP-134's must-be-optional; clients that omit it get errors), named differently, or paths prefixed with the resource field name.
 - Empty mask applied as a full update instead of a no-op.
 - Etag mismatch returns 400/412 in a gRPC-style API (AIP says `ABORTED`/409). In a plain HTTP API, 412 is defensible if documented.
 
 Convention / polish:
-- Resource `etag` annotated `OUTPUT_ONLY`/`OPTIONAL` (should have none).
+- Resource `etag` annotated `OPTIONAL` (should have none). `OUTPUT_ONLY` is worse, see `etags-and-freshness.md`: servers that honor AIP-203 clear output-only input, which disables the etag check.
 - `method_signature`, naming, response wrappers.
 
 ## Common mistakes

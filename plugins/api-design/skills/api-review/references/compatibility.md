@@ -82,7 +82,7 @@ Sources: [AIP-180: Backwards compatibility](https://google.aip.dev/180), [AIP-20
 Breaks clients or loses data (flag as blocking on beta/GA):
 - Field or method removed or renamed, type changed, field moved into or out of a oneof.
 - New required request field, or an optional field made required.
-- Default value, default serialization, or value format changed.
+- Static default value of a resource field, default serialization, or value format changed. (A lowered default `page_size` is not in this list; see the semantic-change notes: announce it, don't block on it.)
 - Resource name pattern changed, or name validation tightened **or** loosened.
 - String max length raised on an ID or name-like field.
 - Pagination added to an unpaginated List with a default page size smaller than "all".

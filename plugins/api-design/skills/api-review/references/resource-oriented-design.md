@@ -104,7 +104,7 @@ message Book {
 
 - Saying `name` is `OUTPUT_ONLY`. It is `IDENTIFIER` (AIP-203). Only `book_id` and `uid` are `OUTPUT_ONLY`.
 - Citing "4-63 characters" as the ID rule. AIP-122 says RFC-1034, 1-63 characters, and no trailing hyphen. The 4-63 appears only in an AIP-133 sample comment.
-- Calling `google.api.resource` / `resource_reference` annotations a **must**. They are **should** (AIP-122/123). Defining a resource type is the **must**.
+- Calling `google.api.resource` / `resource_reference` annotations a **must** in general. They are **should** (AIP-122/123). Defining a resource type is the **must**. Exception: the `name` field of a standard Get, Update or Delete request **must** identify the resource type (AIP-131/134/135).
 - Treating "user-settable IDs" as an AIP-122 rule. It comes from AIP-133 and depends on the plane.
 - Saying strong consistency applies to every API. AIP-121 scopes it to the management plane.
 - Flagging UUID user IDs as a violation. That rule was removed in 2025.

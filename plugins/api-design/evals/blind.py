@@ -132,10 +132,13 @@ def prepare(iteration: Path, force: bool = False, input_check: bool = True):
             for i, d in enumerate(dirs, 1):
                 label = f"sample-{i:02d}"
                 src = d / "outputs" / "response.md"
-                shutil.copy(src, out / f"{label}.md")
+                sample = out / f"{label}.md"
+                shutil.copy(src, sample)
+                # Hash what the grader will see, not the source, which a
+                # concurrent rerun could replace after the copy.
                 key.setdefault(eval_name, {})[label] = {
                     "run": str(d),
-                    "sha256": sha(src),
+                    "sha256": sha(sample),
                 }
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)

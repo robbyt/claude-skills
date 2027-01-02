@@ -48,8 +48,12 @@ The AIP says nothing about the following. A design should document its choice fo
 - **Same ID, different payload.** Rejecting it is safer than replaying the stored response
   for a request the client did not send. Compare a fingerprint of the request body and fail
   with `INVALID_ARGUMENT` (or 422 in plain HTTP).
-- **Duplicate arrives while the original is still running.** Return a conflict (`ABORTED`/409)
-  or block until the original finishes. Do not run it twice.
+- **Duplicate arrives while the original is still running.** Return the original's
+  in-progress result (for an async design, the same Operation or 202 status resource), or
+  block until it finishes. Do not run it twice. If you return a conflict (409) instead,
+  document that it means "retry later with the **same** request ID". It must not mean
+  ABORTED's re-read-and-re-apply, because a client that then sends a new request ID
+  defeats the de-duplication.
 - **Original failed.** AIP-155 only addresses replaying *successful* responses.
   - **The mutation definitely did not run** (rejected before execution, or rolled back):
     don't store the failure, so the retry can run normally.
