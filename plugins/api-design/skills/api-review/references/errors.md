@@ -119,9 +119,12 @@ Lower impact (convention/polish):
 - Pairing an HTTP `code` with a mismatched `status` in the HTTP/1.1+JSON envelope. There
   `code` is the HTTP status that corresponds to `google.rpc.Status.code` (AIP-193). So
   `"status": "FAILED_PRECONDITION"` goes with `"code": 400`, and `ABORTED` goes with 409.
-  If you want 409 for "already paid" or "not pending", choose the gRPC code that maps to
-  409 (`ABORTED` or `ALREADY_EXISTS`) and make sure it means that, or keep
-  `FAILED_PRECONDITION`/400.
+  A disallowed state transition ("not pending", "already paid") is
+  `FAILED_PRECONDITION`/400 in an AIP-style API (AIP-216 **must**). Don't relabel it
+  `ABORTED` or `ALREADY_EXISTS` just to get a 409. `ABORTED` tells clients to re-read and
+  retry, and that can never succeed here. `ALREADY_EXISTS` fits only a create of a
+  duplicate. A plain REST API that doesn't use google.rpc codes may return `409 Conflict`
+  for it (see `resource-lifecycle.md`).
 
 - Treating `ErrorInfo` as optional. It has been **must** since 2023-05.
 - Calling ABORTED, RESOURCE_EXHAUSTED, INTERNAL or DEADLINE_EXCEEDED "retryable". AIP-194 lists them as non-retryable or generally non-retryable.

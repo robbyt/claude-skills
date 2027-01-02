@@ -54,9 +54,10 @@ is first-party and deployed together. Check the input for each item before repor
   status.
 - **Validation before authorization.** Validating the request first tells unauthorized
   callers what is valid (AIP-211).
-- **Secrets returned in responses.** Secrets should be `INPUT_ONLY`, with an
-  `OUTPUT_ONLY` `<field>_set` boolean or an `OUTPUT_ONLY` `obfuscated_<field>` companion
-  (AIP-147).
+- **Secrets returned in responses.** Secrets should be `INPUT_ONLY`, paired with
+  `REQUIRED` or `OPTIONAL` (AIP-203). A required secret needs no output field. An optional
+  one gets an `OUTPUT_ONLY` `<field>_set` boolean, or may use an `OUTPUT_ONLY`
+  `obfuscated_<field>` instead (AIP-147).
 - **Aggregate counts that leak data.** For example, a `total` computed over all tenants.
 - **State-changing GET.** Link scanners, prefetchers and crawlers will trigger it. Custom
   methods with side effects must use POST, and GET is for retrieving data (AIP-136).
@@ -68,7 +69,8 @@ is first-party and deployed together. Check the input for each item before repor
 - **Resource names.** Use a `name` field in a `collection/{id}` pattern (AIP-122), with
   resource types annotated (AIP-123). Changing the pattern later is breaking (AIP-180).
 - **Enums.** The zero value should be `<ENUM>_UNSPECIFIED` (AIP-126). Package-level
-  values should be prefixed with the enum name. Document whether the enum is frozen.
+  values should be prefixed with the enum name, or nest a single-use enum in its message.
+  (Documenting whether an enum is frozen is should-fix, not a freeze blocker.)
 - **Field names and types.** Use `snake_case` and standard names (AIP-140, AIP-148).
   Name `Timestamp` fields `*_time` and use `Duration` for spans (AIP-142). Use proto3 `optional`
   where unset must differ from zero (AIP-149).

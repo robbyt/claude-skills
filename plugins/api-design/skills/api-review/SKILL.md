@@ -52,7 +52,11 @@ against the user's constraints rather than applying it mechanically.
   and `allow_missing`.
 
 Don't inflate conventions into blockers. If a design is sound, say so plainly and keep
-the list short.
+the list short. Make the headline verdict match the findings. If one fix stands between
+the design and release, say "ready once X is fixed", not "don't ship". Missing
+documentation (formats, limits, units) can usually be added after a freeze, so list it
+under "should fix". Promote it only when the server already enforces a rule clients
+can't see.
 
 **Be concrete.** For each finding give: where (file:line or endpoint), what goes wrong
 (a concrete failure scenario), the fix (a corrected snippet or request/response shape),
@@ -65,8 +69,11 @@ These are rules commonly misstated from memory, or changed upstream recently.
 
 - **Backward compatibility is AIP-180.** AIP-192 is Documentation. Stability levels are
   AIP-181, versioning AIP-185, version identifiers AIP-184. AIP-180's "default values
-  must not change" rule covers static defaults of *resource* fields. For request
-  defaults such as `page_size`, cite AIP-180's semantic-change rule.
+  must not change" rule covers static defaults of *resource* fields, not request
+  parameters. Lowering a default `page_size`, even one documented as a fixed number,
+  is a behavior change to announce, not an AIP-180 break: AIP-158 lets a server return
+  fewer results at any time, so clients reading only the first page were already
+  wrong. (AIP-132 also lets an API promise only "a sensible default" that may change.)
 - **AIP-211 says 403, not 404.** A caller without permission gets `PERMISSION_DENIED`
   (403) whether or not the resource exists. Authorization is checked before request
   validation (AIP-211) and before the existence check (AIP-193). If the resource doesn't
@@ -113,7 +120,9 @@ These are rules commonly misstated from memory, or changed upstream recently.
 - **Errors (AIP-193).** Return `google.rpc.Status` with a canonical code. *Every* error
   must include an `ErrorInfo`, with a `reason` in UPPER_SNAKE_CASE of at most 63
   characters and a globally unique `domain`. Contextual details should go in `metadata`,
-  and must if they appear in the message. Each detail type appears at most once.
+  and must if they appear in the message. Each detail type appears at most once. A
+  JSON body's `code` is the HTTP mapping of `status`: `FAILED_PRECONDITION` is 400,
+  `ABORTED` and `ALREADY_EXISTS` are 409.
 - **Batch methods** are AIP-231 (Get), 233 (Create), 234 (Update) and 235 (Delete), and
   criteria-based delete is AIP-165.
 

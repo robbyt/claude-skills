@@ -56,7 +56,8 @@ Related: partial responses and read masks (AIP-157, see `partial-responses.md`),
 
 ## Review checklist
 
-- Update has no `update_mask`, or it is required. Breaking-risk: the contract becomes full replacement, so old clients wipe newly added fields. Violates AIP-134 if partial update is claimed.
+- Update has no `update_mask`. Breaking-risk: the contract becomes full replacement, so old clients wipe newly added fields (data loss). Violates AIP-134 if partial update is claimed.
+- `update_mask` marked `REQUIRED`. It violates AIP-134's must-be-optional, and clients that omit it get errors (medium). It doesn't cause full replacement.
 - Omitted mask treated as `*`, or empty `paths: []` treated as "update everything". Data loss: fields the client never sent get cleared.
 - Clients or SDK helpers that default to `*`. Data loss when fields are added later. Recommend explicit paths.
 - Output-only fields in a mask cause errors or get written. Must be ignored (AIP-161). If they are rejected, round-tripping a GET result breaks.

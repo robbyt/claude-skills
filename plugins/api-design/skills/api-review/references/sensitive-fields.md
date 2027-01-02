@@ -19,15 +19,26 @@ AIP-147 covers one thing: data the service must **store** but that clients shoul
 ```proto
 message Integration {
   string name = 1 [(google.api.field_behavior) = IDENTIFIER];
-  string shared_secret = 3 [(google.api.field_behavior) = INPUT_ONLY];
+  string shared_secret = 3 [
+    (google.api.field_behavior) = INPUT_ONLY,
+    (google.api.field_behavior) = OPTIONAL
+  ];
   bool shared_secret_set = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 message AccountRecoverySettings {
-  string email = 1 [(google.api.field_behavior) = INPUT_ONLY];
+  string email = 1 [
+    (google.api.field_behavior) = INPUT_ONLY,
+    (google.api.field_behavior) = OPTIONAL
+  ];
   // e.g. ada@example.com -> a**@e*****e.com
   string obfuscated_email = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 ```
+
+AIP-203 says every field **must** carry at least one of `REQUIRED`, `OPTIONAL` or
+`OUTPUT_ONLY`. So `INPUT_ONLY` needs a companion: `OPTIONAL` for a secret that can be
+omitted, or `REQUIRED` when the resource can't exist without it. AIP-147's own examples
+annotate only `INPUT_ONLY`. Follow AIP-203, and don't copy that omission.
 
 From AIP-203 on `INPUT_ONLY`:
 - The field is accepted in requests and left out of output.

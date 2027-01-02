@@ -48,10 +48,21 @@ The AIP says nothing about the following. A design should document its choice fo
 - **Same ID, different payload.** Rejecting it is safer than replaying the stored response
   for a request the client did not send. Compare a fingerprint of the request body and fail
   with `INVALID_ARGUMENT` (or 422 in plain HTTP).
-- **Duplicate arrives while the original is still running.** Return a conflict (`ABORTED`/409)
-  or block until the original finishes. Do not run it twice.
-- **Original failed.** AIP-155 only addresses replaying *successful* responses. Do not store
-  transient failures (`UNAVAILABLE`, 5xx), so that the retry can succeed.
+- **Duplicate arrives while the original is still running.** Return the original's
+  in-progress result (for an async design, the same Operation or 202 status resource), or
+  block until it finishes. Do not run it twice. If you return a conflict (409) instead,
+  document that it means "retry later with the **same** request ID". It must not mean
+  ABORTED's re-read-and-re-apply, because a client that then sends a new request ID
+  defeats the de-duplication.
+- **Original failed.** AIP-155 only addresses replaying *successful* responses.
+  - **The mutation definitely did not run** (rejected before execution, or rolled back):
+    don't store the failure, so the retry can run normally.
+  - **The outcome is uncertain.** A 5xx or timeout can arrive *after* the side effect took
+    place, for example a charge that succeeded before a later step failed. Keep the
+    request ID's operation state, and reconcile it (check downstream, or finish or roll
+    back the operation) before allowing re-execution. If reconciliation shows the
+    mutation took effect, the retry returns that result. If it shows the mutation did
+    not take effect, the retry may run it.
 - **Retention window.** "Any reasonable timeframe" should be at least as long as the client
   retry horizon, and it should be documented.
 
@@ -91,8 +102,12 @@ everywhere.
   conventions go beyond AIP-155: 400 if a required key is missing, 409 if the original is
   still in flight, 422 if a key is reused with a different payload. If an API follows that
   draft, do not flag those codes as non-AIP.
-- POST is not idempotent by HTTP semantics, and PUT and DELETE are (RFC 9110). Neither fact
-  stops a duplicate side effect on retry. Only server-side de-duplication does.
+- POST is not idempotent by HTTP semantics, and PUT and DELETE are (RFC 9110). The HTTP
+  method alone doesn't decide retry safety; the operation's effect does. Operations whose
+  effect is repeatable are safe to retry without request IDs: an absolute-value PUT or
+  PATCH, a DELETE of an already-removed resource, or a transition guarded by an atomic
+  state check. Non-idempotent side effects (creates with server-assigned IDs, charges,
+  sends) need server-side de-duplication via a request ID.
 
 ## Review checklist
 
@@ -101,7 +116,9 @@ everywhere.
   `request_id` or `Idempotency-Key`.
 - **Broken guarantee (high):** `request_id` accepted but de-duplication is best-effort, e.g.
   per instance, lost on restart, or in a cache that evicts before the documented window
-  ends. AIP-155 says providing one **must** guarantee idempotency.
+  ends. Or failures are simply not recorded, so a retry after an uncertain 5xx or timeout
+  re-runs a mutation that already took effect. AIP-155 says providing one **must**
+  guarantee idempotency.
 - **Silent wrong replay (medium):** the same ID with a different payload returns the old
   response without an error.
 - **Must violations:** `request_id` on the resource message, format undocumented, or a UUID

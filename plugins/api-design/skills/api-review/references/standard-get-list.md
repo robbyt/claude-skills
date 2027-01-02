@@ -99,7 +99,7 @@ High impact (breaks clients or loses data):
 - List with no pagination, or pagination fields present but not enforced (unbounded default). Adding pagination later is a breaking change (AIP-158).
 - `next_page_token` empty while more results exist: clients stop early and silently miss data.
 - `page_size` required, or `0`/omitted rejected: breaks callers that omit it.
-- 404 returned to callers without permission (leaks existence), or 403/404 order reversed.
+- 404 returned to callers without permission in an AIP-style API (AIP-193/211 say 403; it leaks existence only if other paths return 403), or 403/404 order reversed.
 - Get/List request with extra required fields (breaks generated clients and method signatures).
 
 Medium:
